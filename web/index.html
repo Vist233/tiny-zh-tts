@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TinyZhTTS — &lt;1 MB 中文语音合成（纯浏览器离线）</title>
+  <style>
+    :root { --bg: #fafbfc; --card: #fff; --ink: #111827; --muted: #6b7280; --line: #e5e7eb; --accent: #111827; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.6; }
+    main { max-width: 720px; margin: 48px auto; padding: 0 20px; }
+    h1 { font-size: 28px; margin: 0 0 8px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); margin: 0 0 28px; font-size: 15px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.03); }
+    textarea { width: 100%; min-height: 110px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 16px; font-family: inherit; resize: vertical; }
+    .row { display: flex; gap: 12px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 10px 20px; font-size: 15px; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    label { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .meta { margin-top: 14px; font-size: 13px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, monospace; }
+    audio { width: 100%; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>TinyZhTTS</h1>
+    <p class="sub">不到 1 MB 的开源中文语音合成模型 · 零服务器 · 零 onnxruntime · 纯浏览器本地推理</p>
+    <div class="card">
+      <textarea id="txt">你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。</textarea>
+      <div class="row">
+        <button id="btn" disabled>加载模型中…</button>
+        <label>语速 <input id="spd" type="range" min="0.7" max="1.4" step="0.05" value="1.0" /><span id="spdv">1.00×</span></label>
+        <a id="dl" style="display:none;font-size:14px;color:#111827;" download="tiny_zh_tts.wav">下载 WAV</a>
+      </div>
+      <div id="meta" class="meta">正在加载 tiny_zh_tts.tzts 与 zh_lexicon.json…</div>
+      <audio id="player" controls></audio>
+    </div>
+  </main>
+  <script type="module">
+    import { TinyZhTTS, encodeWav } from "./tiny_zh_tts.js";
+    const btn = document.getElementById("btn");
+    const txt = document.getElementById("txt");
+    const spd = document.getElementById("spd");
+    const spdv = document.getElementById("spdv");
+    const meta = document.getElementById("meta");
+    const player = document.getElementById("player");
+    const dl = document.getElementById("dl");
+    spd.oninput = () => { spdv.textContent = Number(spd.value).toFixed(2) + "×"; };
+
+    let tts = null;
+    try {
+      const t0 = performance.now();
+      tts = await TinyZhTTS.load("../models/tiny_zh_tts.tzts", "../models/zh_lexicon.json");
+      meta.textContent = `模型就绪（加载耗时 ${(performance.now() - t0).toFixed(0)} ms）`;
+      btn.textContent = "本地合成并播放";
+      btn.disabled = false;
+    } catch (e) {
+      meta.textContent = "加载失败（请通过本地 HTTP 服务器打开，如 python3 -m http.server）：" + e.message;
+    }
+
+    btn.onclick = () => {
+      if (!tts) return;
+      const { wav, sr, elapsedMs, rtfX } = tts.synth(txt.value, Number(spd.value));
+      const blob = encodeWav(wav, sr);
+      const url = URL.createObjectURL(blob);
+      player.src = url;
+      player.play();
+      dl.href = url;
+      dl.style.display = "inline";
+      meta.textContent = `合成 ${(wav.length / sr).toFixed(2)}s 音频，耗时 ${elapsedMs.toFixed(1)} ms（${rtfX.toFixed(1)}× 实时）`;
+    };
+  </script>
+</body>
+</html>

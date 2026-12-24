@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TinyZhTTS — Sub-1 MB Offline Mandarin Chinese TTS</title>
+  <meta name="description" content="A 0.83 MB open-source neural Mandarin Chinese TTS model running 100% offline in the browser with zero external libraries." />
+  <style>
+    :root {
+      --white: #fbfbf9;
+      --mist: #f4f5f2;
+      --mist-hover: #eceee9;
+      --ink: #191c1a;
+      --muted: #666c68;
+      --quiet: #9aa09c;
+      --line: rgba(25, 28, 26, 0.09);
+      --line-strong: rgba(25, 28, 26, 0.24);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--white);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--ink);
+      text-decoration: none;
+      border-bottom: 1px solid var(--line-strong);
+      transition: border-color 0.18s ease, opacity 0.18s ease;
+    }
+    a:hover { border-bottom-color: var(--ink); }
+
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 0 24px 96px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 28px 0 40px;
+      font-size: 14px;
+    }
+    .brand {
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      border: 0;
+    }
+    nav {
+      display: flex;
+      gap: 20px;
+      color: var(--muted);
+    }
+    nav a {
+      color: var(--muted);
+      border-bottom-color: transparent;
+    }
+    nav a:hover {
+      color: var(--ink);
+      border-bottom-color: var(--line-strong);
+    }
+
+    .hero {
+      padding: 8px 0 36px;
+    }
+    .hero h1 {
+      font-size: clamp(32px, 5vw, 44px);
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      margin: 0 0 14px;
+    }
+    .hero .lead {
+      font-size: 17px;
+      color: var(--muted);
+      margin: 0;
+      max-width: 640px;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      padding: 22px 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 36px;
+    }
+    .stat-k {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--quiet);
+      margin-bottom: 4px;
+    }
+    .stat-v {
+      font-size: 20px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+    }
+    .stat-s {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    section {
+      margin-bottom: 52px;
+    }
+    h2 {
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      color: var(--muted);
+      margin: 0 0 16px;
+    }
+
+    .panel {
+      background: var(--mist);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 20px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 112px;
+      background: var(--white);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.16s ease;
+    }
+    textarea:focus {
+      border-color: var(--line-strong);
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .preset {
+      background: var(--white);
+      color: var(--muted);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 13px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .preset:hover {
+      background: var(--mist-hover);
+      color: var(--ink);
+      border-color: var(--line-strong);
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+    .btn-primary {
+      background: var(--ink);
+      color: var(--white);
+      border: 1px solid var(--ink);
+      border-radius: 7px;
+      padding: 9px 18px;
+      font-size: 14px;
+      font-family: var(--font-sans);
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    .btn-primary:hover:not(:disabled) { opacity: 0.86; }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .speed {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+    .speed input[type="range"] {
+      accent-color: var(--ink);
+      width: 108px;
+      cursor: pointer;
+    }
+
+    .dl-link {
+      font-size: 13px;
+      font-family: var(--font-mono);
+      margin-left: auto;
+      display: none;
+    }
+
+    .meta {
+      margin-top: 14px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    canvas#wave {
+      width: 100%;
+      height: 64px;
+      margin-top: 14px;
+      display: block;
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+
+    audio {
+      width: 100%;
+      margin-top: 12px;
+      height: 38px;
+    }
+
+    .ab-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .ab-card {
+      background: var(--mist);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .ab-title {
+      font-size: 14px;
+      font-weight: 500;
+      margin: 0 0 2px;
+    }
+    .ab-sub {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0 0 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--line);
+    }
+    th {
+      font-weight: 500;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    td.num, th.num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+
+    .note {
+      font-size: 14px;
+      color: var(--muted);
+      border-left: 2px solid var(--line-strong);
+      padding-left: 14px;
+      margin: 0;
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding-top: 22px;
+      font-size: 13px;
+      color: var(--quiet);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    footer a {
+      color: var(--muted);
+      border-bottom-color: transparent;
+    }
+    footer a:hover {
+      color: var(--ink);
+      border-bottom-color: var(--line-strong);
+    }
+
+    @media (max-width: 640px) {
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ab-grid { grid-template-columns: 1fr; }
+      .dl-link { margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./">TinyZhTTS</a>
+      <nav>
+        <a href="#demo">在线试听</a>
+        <a href="#ab">A/B 对比</a>
+        <a href="#benchmarks">实测指标</a>
+        <a href="https://github.com/Vist233/tiny-zh-tts" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </header>
+
+    <div class="hero">
+      <h1>TinyZhTTS</h1>
+      <p class="lead">
+        不到 1 MB 的开源中文语音合成模型。832K 参数、纯浏览器本地推理、零服务器、零外部依赖（无需 onnxruntime-web），基于 Apache-2.0 协议开源。
+      </p>
+    </div>
+
+    <div class="stats">
+      <div>
+        <div class="stat-k">MODEL (.tzts)</div>
+        <div class="stat-v">854 KB</div>
+        <div class="stat-s">Brotli 775 KB</div>
+      </div>
+      <div>
+        <div class="stat-k">LEXICON</div>
+        <div class="stat-v">24.2 KB</div>
+        <div class="stat-s">6,764 汉字 + 多音词</div>
+      </div>
+      <div>
+        <div class="stat-k">CPU SPEED</div>
+        <div class="stat-v">75.3× RT</div>
+        <div class="stat-s">单核 ONNX / 纯 JS 13.4×</div>
+      </div>
+      <div>
+        <div class="stat-k">ZH CER</div>
+        <div class="stat-v">5.07%</div>
+        <div class="stat-s">misaki 4.00% / Teacher 3.64%</div>
+      </div>
+    </div>
+
+    <section id="demo">
+      <h2>01 · 浏览器本地合成（零后端）</h2>
+      <div class="panel">
+        <textarea id="txt" aria-label="输入要合成的中文文本">你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。</textarea>
+        <div class="presets">
+          <button class="preset" data-text="你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。">默认介绍</button>
+          <button class="preset" data-text="今天北京天气晴朗，最高气温十八度，适合出门散步。">天气播报</button>
+          <button class="preset" data-text="银行行长认为这个行业的发展前景非常乐观，重中之重是稳健经营。">多音字测试</button>
+          <button class="preset" data-text="二零二六年十二月二十四日，系统已完成全部离线回归测试，延迟低于五十毫秒。">数字与播报</button>
+        </div>
+        <div class="controls">
+          <button id="btn" class="btn-primary" disabled>加载模型中…</button>
+          <label class="speed">
+            语速
+            <input id="spd" type="range" min="0.7" max="1.4" step="0.05" value="1.0" />
+            <span id="spdv">1.00×</span>
+          </label>
+          <a id="dl" class="dl-link" download="tiny_zh_tts.wav">下载 WAV</a>
+        </div>
+        <div id="meta" class="meta">正在拉取 models/tiny_zh_tts.tzts（854 KB）与 models/zh_lexicon.json…</div>
+        <canvas id="wave" width="760" height="64"></canvas>
+        <audio id="player" controls></audio>
+      </div>
+    </section>
+
+    <section id="ab">
+      <h2>02 · Teacher vs Student 留出集对比（24 kHz）</h2>
+      <div class="ab-grid">
+        <div class="ab-card">
+          <p class="ab-title">Teacher · Kokoro-82M-v1.1-zh</p>
+          <p class="ab-sub">325 MB · 82,000,000 params · zf_001</p>
+          <audio controls preload="none" src="./samples/teacher_000.wav"></audio>
+        </div>
+        <div class="ab-card">
+          <p class="ab-title">Student · TinyZhTTS v3 INT8</p>
+          <p class="ab-sub">0.83 MB (.tzts) · 832,742 params · 98× smaller</p>
+          <audio controls preload="none" src="./samples/int8_000.wav"></audio>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks">
+      <h2>03 · 50 句留出集实测指标</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>指标</th>
+            <th class="num">Teacher (Kokoro-82M)</th>
+            <th class="num">TinyZhTTS v3 ONNX</th>
+            <th class="num">TinyZhTTS v3 .tzts</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>参数量</td>
+            <td class="num">82,000,000</td>
+            <td class="num">832,742</td>
+            <td class="num">832,742</td>
+          </tr>
+          <tr>
+            <td>原始体积 / Brotli-11</td>
+            <td class="num">325 MB</td>
+            <td class="num">973.6 KB / 699.3 KB</td>
+            <td class="num">854.3 KB / 774.9 KB</td>
+          </tr>
+          <tr>
+            <td>Whisper-medium 中文 CER</td>
+            <td class="num">3.64%</td>
+            <td class="num">5.07% (misaki 4.00%)</td>
+            <td class="num">5.07%</td>
+          </tr>
+          <tr>
+            <td>单核推理速度</td>
+            <td class="num">—</td>
+            <td class="num">75.3× RT (CPU)</td>
+            <td class="num">13.4× RT (Pure JS)</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>04 · 当前状态与 V4 计划</h2>
+      <p class="note">
+        当前发布为 <strong>v3</strong> 检查点：已实现 0-ms 时长对齐（<code>hop=300</code>）与真时域 32 谐波 Source-Filter iSTFT 声码器，吐字清晰且 INT8 零精度损失，但在部分句段中仍带有可闻的轻微机械感。下一版 <strong>v4</strong> 正在规划中，将重点改进非周期气声混合、周期激活（Snake）与多尺度 STFT 判别器监督，进一步逼近真人自然度。
+      </p>
+    </section>
+
+    <footer>
+      <span>TinyZhTTS · Apache-2.0 · Distilled from hexgrad/Kokoro-82M-v1.1-zh</span>
+      <span><a href="https://github.com/Vist233/tiny-zh-tts" target="_blank" rel="noopener">github.com/Vist233/tiny-zh-tts</a></span>
+    </footer>
+  </div>
+
+  <script type="module">
+    import { TinyZhTTS, encodeWav } from "./web/tiny_zh_tts.js";
+
+    const btn = document.getElementById("btn");
+    const txt = document.getElementById("txt");
+    const spd = document.getElementById("spd");
+    const spdv = document.getElementById("spdv");
+    const meta = document.getElementById("meta");
+    const player = document.getElementById("player");
+    const dl = document.getElementById("dl");
+    const waveCanvas = document.getElementById("wave");
+    const ctx = waveCanvas.getContext("2d");
+
+    spd.oninput = () => { spdv.textContent = Number(spd.value).toFixed(2) + "×"; };
+
+    document.querySelectorAll(".preset").forEach((el) => {
+      el.addEventListener("click", () => {
+        txt.value = el.dataset.text;
+        if (tts) synthesize();
+      });
+    });
+
+    function drawWave(samples) {
+      const w = waveCanvas.width;
+      const h = waveCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(25, 28, 26, 0.14)";
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+
+      if (!samples || !samples.length) return;
+      const step = Math.max(1, Math.floor(samples.length / w));
+      ctx.strokeStyle = "#191c1a";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x < w; x++) {
+        let min = 1, max = -1;
+        const start = x * step;
+        const end = Math.min(samples.length, start + step);
+        for (let i = start; i < end; i++) {
+          const v = samples[i];
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        const y1 = (0.5 - max * 0.45) * h;
+        const y2 = (0.5 - min * 0.45) * h;
+        ctx.moveTo(x + 0.5, y1);
+        ctx.lineTo(x + 0.5, y2);
+      }
+      ctx.stroke();
+    }
+
+    drawWave(null);
+
+    let tts = null;
+    let lastUrl = null;
+    try {
+      const t0 = performance.now();
+      tts = await TinyZhTTS.load("./models/tiny_zh_tts.tzts", "./models/zh_lexicon.json");
+      meta.textContent = `模型已就绪 · 本地加载耗时 ${(performance.now() - t0).toFixed(0)} ms（零后端请求）`;
+      btn.textContent = "本地合成并播放";
+      btn.disabled = false;
+    } catch (e) {
+      meta.textContent = "加载失败（本地打开请使用 HTTP 服务，如 python3 -m http.server）：" + e.message;
+    }
+
+    function synthesize() {
+      if (!tts) return;
+      const text = txt.value.trim();
+      if (!text) return;
+      const { wav, sr, elapsedMs, rtfX } = tts.synth(text, Number(spd.value));
+      drawWave(wav);
+      const blob = encodeWav(wav, sr);
+      if (lastUrl) URL.revokeObjectURL(lastUrl);
+      lastUrl = URL.createObjectURL(blob);
+      player.src = lastUrl;
+      player.play().catch(() => {});
+      dl.href = lastUrl;
+      dl.style.display = "inline";
+      meta.textContent = `合成 ${(wav.length / sr).toFixed(2)}s（24 kHz）· 耗时 ${elapsedMs.toFixed(1)} ms · ${rtfX.toFixed(1)}× 实时`;
+    }
+
+    btn.addEventListener("click", synthesize);
+  </script>
+</body>
+</html>

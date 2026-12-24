@@ -1,0 +1,21 @@
+{
+  "vocab_size": 178,
+  "sr": 24000,
+  "n_fft": 1024,
+  "hop_length": 300,
+  "win_length": 1024,
+  "enc_dim": 96,
+  "enc_layers": 4,
+  "enc_kernel": 7,
+  "enc_exp": 2,
+  "frame_dim": 96,
+  "frame_layers": 4,
+  "frame_kernel": 7,
+  "frame_exp": 2,
+  "dec_dim": 112,
+  "dec_layers": 5,
+  "dec_kernel": 7,
+  "dec_exp": 2,
+  "n_harmonics": 32,
+  "dropout": 0.05
+}

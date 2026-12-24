@@ -1,0 +1,23 @@
+{
+  "params": 832742,
+  "sizes_bytes": {
+    "encoder_fp32": 919431,
+    "decoder_fp32": 2461495,
+    "encoder_int8": 276542,
+    "decoder_int8": 720458,
+    "total_int8": 997000,
+    "tzts_raw": 874810,
+    "lexicon_raw": 109199,
+    "encoder_int8.onnx_br11": 200999,
+    "decoder_int8.onnx_br11": 515042,
+    "tiny_zh_tts.tzts_br11": 793460,
+    "zh_lexicon.json_br11": 24788,
+    "total_int8_br11": 716041
+  },
+  "cpu_1thread_x_realtime": 75.3,
+  "n_test": 50,
+  "cer_teacher_kokoro82m": 3.64,
+  "cer_student_fp32": 5.07,
+  "cer_student_int8_standalone_fe": 5.07,
+  "cer_student_int8_kokoro_fe": 4.0
+}
