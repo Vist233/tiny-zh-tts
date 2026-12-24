@@ -45,17 +45,30 @@ class TinyZhTTSConfig:
     dec_exp: int = 2
 
     n_harmonics: int = 32
+    use_snake: bool = True
+    glottal_tilt: float = 0.75
+    noise_scale: float = 0.25
     dropout: float = 0.05
 
 
 class ConvNeXt1dBlock(nn.Module):
-    def __init__(self, dim: int, kernel_size: int = 7, expansion: int = 2, dropout: float = 0.0):
+    def __init__(
+        self,
+        dim: int,
+        kernel_size: int = 7,
+        expansion: int = 2,
+        dropout: float = 0.0,
+        use_snake: bool = False,
+    ):
         super().__init__()
         pad = kernel_size // 2
         self.dwconv = nn.Conv1d(dim, dim, kernel_size=kernel_size, padding=pad, groups=dim)
         self.norm = nn.LayerNorm(dim, eps=1e-5)
         hidden = dim * expansion
         self.pwconv1 = nn.Linear(dim, hidden)
+        self.use_snake = use_snake
+        if use_snake:
+            self.snake_alpha = nn.Parameter(torch.ones(hidden))
         self.pwconv2 = nn.Linear(hidden, dim)
         self.gamma = nn.Parameter(torch.full((dim,), 1e-2))
         self.drop = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
@@ -65,7 +78,13 @@ class ConvNeXt1dBlock(nn.Module):
         x = self.dwconv(x)
         x = x.transpose(1, 2)
         x = self.norm(x)
-        x = F.gelu(self.pwconv1(x))
+        x = self.pwconv1(x)
+        if self.use_snake:
+            a = self.snake_alpha.abs() + 1e-4
+            s = torch.sin(a * x)
+            x = x + (s * s) / a
+        else:
+            x = F.gelu(x)
         x = self.drop(x)
         x = self.pwconv2(x)
         x = x * self.gamma
@@ -134,10 +153,13 @@ def synthesize_source_stft(
     hop_length: int = 300,
     win_length: int = 1024,
     random_phase: bool = False,
+    glottal_tilt: float = 0.75,
+    noise_scale: float = 0.25,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """
     Zero-parameter physical glottal harmonic + noise excitation -> complex STFT.
-    Produces 100% phase-locked harmonic spectrum S_harm and natural stochastic S_noise.
+    V4 upgrades: warmer Rosenberg-like glottal roll-off (1/k^0.75), subtle training F0 micro-jitter,
+    and higher noise headroom (0.25) for natural voiced breathiness & frication.
     """
     B, T_fr = log_f0.shape
     device = log_f0.device
@@ -146,6 +168,9 @@ def synthesize_source_stft(
     lf0 = torch.clamp(log_f0.detach(), min=0.0, max=6.5)
     uv = uv_prob.detach().clamp(0.0, 1.0)
     f0_hz = torch.clamp(torch.exp(lf0) - 1.0, min=0.0, max=650.0)
+    if random_phase:
+        # Subtle organic vocal-fold micro-jitter (~0.25%) prevents rigid mechanical comb overfitting
+        f0_hz = f0_hz * (1.0 + 0.0025 * torch.randn_like(f0_hz))
 
     # Upsample F0 and UV smoothly to 24 kHz audio rate
     f0_wav = F.interpolate(f0_hz.unsqueeze(1), size=T_wav, mode="linear", align_corners=False).squeeze(1)
@@ -161,14 +186,12 @@ def synthesize_source_stft(
     nyquist_lim = 0.46 * sr
     harm_wav = torch.zeros((B, T_wav), device=device, dtype=torch.float32)
     for k in range(1, n_harmonics + 1):
-        # Smooth anti-alias mask
         mask_k = (f0_wav * k < nyquist_lim).float()
-        # Natural glottal roll-off (1 / sqrt(k)) keeps high frequencies warm, not harsh
-        amp_k = 1.0 / math.sqrt(float(k))
+        amp_k = 1.0 / (float(k) ** glottal_tilt)
         harm_wav = harm_wav + (amp_k * mask_k) * torch.sin(phase * float(k))
 
     harm_wav = harm_wav * (uv_wav / math.sqrt(float(n_harmonics)))
-    noise_wav = torch.randn((B, T_wav), device=device, dtype=torch.float32) * 0.1
+    noise_wav = torch.randn((B, T_wav), device=device, dtype=torch.float32) * noise_scale
 
     s_harm = torch.stft(harm_wav, n_fft, hop_length, win_length, window=window, center=True, return_complex=True)
     s_noise = torch.stft(noise_wav, n_fft, hop_length, win_length, window=window, center=True, return_complex=True)
@@ -205,7 +228,13 @@ class TinyZhTTS(nn.Module):
         self.dec_in = nn.Conv1d(cfg.frame_dim + 2, cfg.dec_dim, kernel_size=1)
         self.decoder = nn.Sequential(
             *[
-                ConvNeXt1dBlock(cfg.dec_dim, cfg.dec_kernel, cfg.dec_exp, cfg.dropout)
+                ConvNeXt1dBlock(
+                    cfg.dec_dim,
+                    cfg.dec_kernel,
+                    cfg.dec_exp,
+                    cfg.dropout,
+                    use_snake=cfg.use_snake,
+                )
                 for _ in range(cfg.dec_layers)
             ]
         )
@@ -247,7 +276,7 @@ class TinyZhTTS(nn.Module):
 
         n_bins = self.cfg.n_fft // 2 + 1
         h_harm_mag = torch.exp(torch.clamp(filt[:, :n_bins, :], min=-10.0, max=6.0))
-        h_harm_phase = filt[:, n_bins : 2 * n_bins, :]
+        h_harm_phase = math.pi * torch.tanh(filt[:, n_bins : 2 * n_bins, :])
         h_noise_mag = torch.exp(torch.clamp(filt[:, 2 * n_bins :, :], min=-10.0, max=6.0))
         return h_harm_mag, h_harm_phase, h_noise_mag, pred_log_f0, pred_uv_logits, pred_uv
 
@@ -272,6 +301,8 @@ class TinyZhTTS(nn.Module):
             hop_length=self.cfg.hop_length,
             win_length=self.cfg.win_length,
             random_phase=self.training,
+            glottal_tilt=self.cfg.glottal_tilt,
+            noise_scale=self.cfg.noise_scale,
         )
 
         # Apply smooth vocal-tract transfer function to physically coherent harmonic & noise sources

@@ -248,7 +248,20 @@ export class TinyZhTTS {
       const p = `${prefix}.${i}`;
       let h = this._conv1d(x, C, T, `${p}.dwconv`, C);
       h = this._layerNormTime(h, C, T, `${p}.norm`);
-      h = this._linearTime(h, C, T, `${p}.pwconv1`, true);
+      const snakeW = this.w[`${p}.snake_alpha`];
+      if (snakeW) {
+        h = this._linearTime(h, C, T, `${p}.pwconv1`, false);
+        const hidden = snakeW.shape[0], ad = snakeW.data;
+        for (let c = 0; c < hidden; c++) {
+          const a = Math.abs(ad[c]) + 1e-4, off = c * T;
+          for (let t = 0; t < T; t++) {
+            const v = h[off + t], s = Math.sin(a * v);
+            h[off + t] = v + (s * s) / a;
+          }
+        }
+      } else {
+        h = this._linearTime(h, C, T, `${p}.pwconv1`, true);
+      }
       const hidden = this.w[`${p}.pwconv1.weight`].shape[0];
       h = this._linearTime(h, hidden, T, `${p}.pwconv2`, false);
       const gamma = this.w[`${p}.gamma`].data;
@@ -329,11 +342,14 @@ export class TinyZhTTS {
     const harmWav = new Float32Array(T_wav);
     const noiseWav = new Float32Array(T_wav);
     const H = cfg.n_harmonics || 32;
+    const tilt = cfg.glottal_tilt ?? 0.5;
+    const noiseScale = cfg.noise_scale ?? 0.1;
+    const boundedPhase = cfg.use_snake === true;
     const invSqrtH = 1 / Math.sqrt(H);
     const nyq = 0.46 * cfg.sr;
     const phaseScale = 2 * Math.PI / cfg.sr;
     const ampK = new Float32Array(H);
-    for (let k = 0; k < H; k++) ampK[k] = 1 / Math.sqrt(k + 1);
+    for (let k = 0; k < H; k++) ampK[k] = 1 / Math.pow(k + 1, tilt);
 
     let phase = 0;
     let seed = 123456789;
@@ -359,7 +375,7 @@ export class TinyZhTTS {
         }
         harmWav[n] = s * uv * invSqrtH;
       }
-      noiseWav[n] = randn() * 0.1;
+      noiseWav[n] = randn() * noiseScale;
     }
 
     // Center-padded STFT of harmWav & noiseWav -> filter -> 1-pass iSTFT
@@ -389,7 +405,8 @@ export class TinyZhTTS {
 
       for (let b = 0; b < nBins; b++) {
         const hm = Math.exp(Math.min(6, Math.max(-10, filt[b * T_fr + t])));
-        const hp = filt[(nBins + b) * T_fr + t];
+        const rawHp = filt[(nBins + b) * T_fr + t];
+        const hp = boundedPhase ? Math.PI * Math.tanh(rawHp) : rawHp;
         const nm = Math.exp(Math.min(6, Math.max(-10, filt[(2 * nBins + b) * T_fr + t])));
         const hcRe = hm * Math.cos(hp), hcIm = hm * Math.sin(hp);
         oRe[b] = (hcRe * hRe[b] - hcIm * hIm[b]) + nm * nRe[b];

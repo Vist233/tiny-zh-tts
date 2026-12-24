@@ -17,5 +17,8 @@
   "dec_kernel": 7,
   "dec_exp": 2,
   "n_harmonics": 32,
+  "use_snake": true,
+  "glottal_tilt": 0.75,
+  "noise_scale": 0.25,
   "dropout": 0.05
 }

@@ -27,6 +27,7 @@ from tiny_zh_tts.losses import (
     CombinedDiscriminator,
     MelSpectrogramLoss,
     MultiResolutionSTFTLoss,
+    MultiScaleMelLoss,
     discriminator_hinge_loss,
     feature_matching_loss,
     generator_hinge_loss,
@@ -153,7 +154,8 @@ def main():
     cfg = TinyZhTTSConfig()
     model = TinyZhTTS(cfg).to(device)
     disc = CombinedDiscriminator().to(device)
-    print(f"TinyZhTTS v2 params: {model.count_parameters():,}", flush=True)
+    disc_params = sum(p.numel() for p in disc.parameters())
+    print(f"TinyZhTTS v4 params: G={model.count_parameters():,} | D={disc_params:,}", flush=True)
 
     start_epoch = 1
     if args.resume and os.path.isfile(args.resume):
@@ -163,10 +165,11 @@ def main():
         print(f"Resumed from {args.resume} -> ep {start_epoch}", flush=True)
 
     mr_stft = MultiResolutionSTFTLoss().to(device)
+    multi_mel_fn = MultiScaleMelLoss(sr=cfg.sr).to(device)
     mel_loss_fn = MelSpectrogramLoss(sr=cfg.sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length).to(device)
 
     opt_g = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.8, 0.99), weight_decay=1e-4)
-    opt_d = torch.optim.AdamW(disc.parameters(), lr=min(args.lr * 0.25, 1.2e-4), betas=(0.8, 0.99), weight_decay=1e-4)
+    opt_d = torch.optim.AdamW(disc.parameters(), lr=min(args.lr * 0.35, 2.0e-4), betas=(0.8, 0.99), weight_decay=1e-4)
 
     total_epochs = args.stage1_epochs + args.stage2_epochs
     sched_g = torch.optim.lr_scheduler.CosineAnnealingLR(opt_g, T_max=total_epochs, eta_min=2e-5)
@@ -181,7 +184,7 @@ def main():
         model.train()
         use_gan = epoch > args.stage1_epochs
         loader = loader_s2 if use_gan else loader_s1
-        tf_prob = max(0.0, 1.0 - epoch / max(1, int(args.stage1_epochs * 0.30)))
+        tf_prob = max(0.0, 1.0 - epoch / max(1, int(args.stage1_epochs * 0.40)))
 
         ep_mel, ep_stft, ep_dur, ep_f0, ep_g, ep_d = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
         n_steps = 0
@@ -215,33 +218,35 @@ def main():
             uv_mask = uv_s > 0.5
             loss_f0 = F.l1_loss(out["pred_log_f0"][uv_mask], f0_s[uv_mask]) if uv_mask.any() else pred_wav.new_tensor(0.0)
             loss_uv = F.binary_cross_entropy_with_logits(out["pred_uv_logits"], uv_s)
-            loss_mel = mel_loss_fn(pred_wav, wav_s)
+            loss_mel = multi_mel_fn(pred_wav, wav_s)
             loss_stft = mr_stft(pred_wav, wav_s)
 
             loss_d_val = 0.0
             if use_gan:
-                # Adaptive D-throttling: only update D when D is not already overpowering G
+                # Adaptive D-throttling (0.45): keeps Complex MS-STFTD + MPD sharp without collapsing G
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     ro, fo, _, _ = disc(wav_s, pred_wav.detach())
                     loss_d = discriminator_hinge_loss(ro, fo)
                 loss_d_val = float(loss_d.item())
                 last_d_ema = 0.9 * last_d_ema + 0.1 * loss_d_val
-                if loss_d_val > 0.65:
+                if loss_d_val > 0.45:
                     opt_d.zero_grad(set_to_none=True)
                     loss_d.backward()
                     torch.nn.utils.clip_grad_norm_(disc.parameters(), 5.0)
                     opt_d.step()
 
             opt_g.zero_grad(set_to_none=True)
-            loss_g_total = 45.0 * loss_mel + 2.0 * loss_stft + 2.0 * loss_dur + 3.0 * loss_f0 + 1.0 * loss_uv
+            mel_w = 25.0 if use_gan else 30.0
+            stft_w = 1.5 if use_gan else 2.0
+            loss_g_total = mel_w * loss_mel + stft_w * loss_stft + 2.0 * loss_dur + 3.0 * loss_f0 + 1.0 * loss_uv
             loss_gan_val = 0.0
             if use_gan:
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     ro, fo, rf, ff = disc(wav_s, pred_wav)
                     l_adv = generator_hinge_loss(fo)
                     l_fm = feature_matching_loss(rf, ff)
-                # Gentle GAN weight: sharpens human voice without hurting intelligibility!
-                loss_g_total = loss_g_total + 0.25 * l_adv.float() + 1.0 * l_fm.float()
+                # Properly balanced GAN + Feature Matching (replaces V3's 25x Mel-dominated regime)
+                loss_g_total = loss_g_total + 1.0 * l_adv.float() + 4.0 * l_fm.float()
                 loss_gan_val = float((l_adv + l_fm).item())
 
             loss_g_total.backward()

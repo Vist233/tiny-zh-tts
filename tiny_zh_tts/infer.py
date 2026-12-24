@@ -67,6 +67,8 @@ def numpy_source_filter_synth(
     n_fft: int = 1024,
     hop_length: int = 300,
     win_length: int = 1024,
+    glottal_tilt: float = 0.75,
+    noise_scale: float = 0.25,
 ) -> np.ndarray:
     """Zero-parameter physical glottal harmonic + noise excitation -> vocal-tract filter -> iSTFT."""
     T_fr = pred_log_f0.shape[0]
@@ -86,12 +88,12 @@ def numpy_source_filter_synth(
     harm_wav = np.zeros(T_wav, dtype=np.float32)
     for k in range(1, n_harmonics + 1):
         mask_k = (f0_wav * k < nyq).astype(np.float32)
-        amp_k = 1.0 / math.sqrt(float(k))
+        amp_k = 1.0 / (float(k) ** glottal_tilt)
         harm_wav += (amp_k * mask_k) * np.sin(phase * float(k)).astype(np.float32)
 
     harm_wav *= uv_wav / math.sqrt(float(n_harmonics))
     rng = np.random.default_rng(1234)
-    noise_wav = rng.standard_normal(T_wav).astype(np.float32) * 0.1
+    noise_wav = rng.standard_normal(T_wav).astype(np.float32) * noise_scale
 
     s_harm = numpy_stft(harm_wav, n_fft, hop_length, win_length)[:, :T_fr]
     s_noise = numpy_stft(noise_wav, n_fft, hop_length, win_length)[:, :T_fr]
@@ -154,6 +156,8 @@ class TinyZhTTSOnnx:
             n_fft=self.cfg["n_fft"],
             hop_length=self.cfg["hop_length"],
             win_length=self.cfg["win_length"],
+            glottal_tilt=self.cfg.get("glottal_tilt", 0.5),
+            noise_scale=self.cfg.get("noise_scale", 0.1),
         )
         return wav, time.perf_counter() - t0
 

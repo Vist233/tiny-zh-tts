@@ -1,5 +1,5 @@
 """
-Export TinyZhTTS v3 (Source-Filter Harmonic+Noise iSTFT) to:
+Export TinyZhTTS v4 (Source-Filter Harmonic+Noise iSTFT + Snake Decoder) to:
 1) Split ONNX (encoder + decoder) with INT8 quantization (< 1 MB total raw, < 0.7 MB brotli)
 2) Single-file compact binary (.tzts) with INT8 per-row quantization for zero-dependency JS/WASM
 """
@@ -155,7 +155,8 @@ def export_tzts_binary(model: TinyZhTTS, out_path: str | Path) -> int:
                 "data_len": len(data_bytes),
             })
 
-    meta = {"format": "tzts-v3", "config": model.cfg.__dict__, "tensors": header_entries}
+    fmt = "tzts-v4" if getattr(model.cfg, "use_snake", False) else "tzts-v3"
+    meta = {"format": fmt, "config": model.cfg.__dict__, "tensors": header_entries}
     meta_bytes = json.dumps(meta, separators=(",", ":")).encode("utf-8")
 
     with open(out_path, "wb") as f:

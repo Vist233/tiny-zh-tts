@@ -333,15 +333,15 @@
     <div class="hero">
       <h1>TinyZhTTS</h1>
       <p class="lead">
-        不到 1 MB 的开源中文语音合成模型。832K 参数、纯浏览器本地推理、零服务器、零外部依赖（无需 onnxruntime-web），基于 Apache-2.0 协议开源。
+        不到 1 MB 的开源中文语音合成模型（v4）。834K 参数、Snake 周期声码器 + 复数 STFT 判别器、纯浏览器本地推理、零服务器、零外部依赖（无需 onnxruntime-web），基于 Apache-2.0 协议开源。
       </p>
     </div>
 
     <div class="stats">
       <div>
         <div class="stat-k">MODEL (.tzts)</div>
-        <div class="stat-v">854 KB</div>
-        <div class="stat-s">Brotli 775 KB</div>
+        <div class="stat-v">857 KB</div>
+        <div class="stat-s">Brotli 779 KB</div>
       </div>
       <div>
         <div class="stat-k">LEXICON</div>
@@ -350,13 +350,13 @@
       </div>
       <div>
         <div class="stat-k">CPU SPEED</div>
-        <div class="stat-v">75.3× RT</div>
-        <div class="stat-s">单核 ONNX / 纯 JS 13.4×</div>
+        <div class="stat-v">73.3× RT</div>
+        <div class="stat-s">单核 ONNX / 纯 JS 14.0×</div>
       </div>
       <div>
         <div class="stat-k">ZH CER</div>
-        <div class="stat-v">5.07%</div>
-        <div class="stat-s">misaki 4.00% / Teacher 3.64%</div>
+        <div class="stat-v">4.71%</div>
+        <div class="stat-s">misaki 4.44% / Teacher 3.64%</div>
       </div>
     </div>
 
@@ -379,7 +379,7 @@
           </label>
           <a id="dl" class="dl-link" download="tiny_zh_tts.wav">下载 WAV</a>
         </div>
-        <div id="meta" class="meta">正在拉取 models/tiny_zh_tts.tzts（854 KB）与 models/zh_lexicon.json…</div>
+        <div id="meta" class="meta">正在拉取 models/tiny_zh_tts.tzts（857 KB）与 models/zh_lexicon.json…</div>
         <canvas id="wave" width="760" height="64"></canvas>
         <audio id="player" controls></audio>
       </div>
@@ -394,8 +394,8 @@
           <audio controls preload="none" src="./samples/teacher_000.wav"></audio>
         </div>
         <div class="ab-card">
-          <p class="ab-title">Student · TinyZhTTS v3 INT8</p>
-          <p class="ab-sub">0.83 MB (.tzts) · 832,742 params · 98× smaller</p>
+          <p class="ab-title">Student · TinyZhTTS v4 INT8</p>
+          <p class="ab-sub">0.84 MB (.tzts) · 833,862 params · 98× smaller</p>
           <audio controls preload="none" src="./samples/int8_000.wav"></audio>
         </div>
       </div>
@@ -408,43 +408,43 @@
           <tr>
             <th>指标</th>
             <th class="num">Teacher (Kokoro-82M)</th>
-            <th class="num">TinyZhTTS v3 ONNX</th>
-            <th class="num">TinyZhTTS v3 .tzts</th>
+            <th class="num">TinyZhTTS v4 ONNX</th>
+            <th class="num">TinyZhTTS v4 .tzts</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>参数量</td>
             <td class="num">82,000,000</td>
-            <td class="num">832,742</td>
-            <td class="num">832,742</td>
+            <td class="num">833,862</td>
+            <td class="num">833,862</td>
           </tr>
           <tr>
             <td>原始体积 / Brotli-11</td>
             <td class="num">325 MB</td>
-            <td class="num">973.6 KB / 699.3 KB</td>
-            <td class="num">854.3 KB / 774.9 KB</td>
+            <td class="num">978.5 KB / 705.7 KB</td>
+            <td class="num">857.0 KB / 778.9 KB</td>
           </tr>
           <tr>
             <td>Whisper-medium 中文 CER</td>
             <td class="num">3.64%</td>
-            <td class="num">5.07% (misaki 4.00%)</td>
-            <td class="num">5.07%</td>
+            <td class="num">4.71% (misaki 4.44%)</td>
+            <td class="num">4.71%</td>
           </tr>
           <tr>
             <td>单核推理速度</td>
             <td class="num">—</td>
-            <td class="num">75.3× RT (CPU)</td>
-            <td class="num">13.4× RT (Pure JS)</td>
+            <td class="num">73.3× RT (CPU)</td>
+            <td class="num">14.0× RT (Pure JS)</td>
           </tr>
         </tbody>
       </table>
     </section>
 
     <section>
-      <h2>04 · 当前状态与 V4 计划</h2>
+      <h2>04 · V4 架构说明</h2>
       <p class="note">
-        当前发布为 <strong>v3</strong> 检查点：已实现 0-ms 时长对齐（<code>hop=300</code>）与真时域 32 谐波 Source-Filter iSTFT 声码器，吐字清晰且 INT8 零精度损失，但在部分句段中仍带有可闻的轻微机械感。下一版 <strong>v4</strong> 正在规划中，将重点改进非周期气声混合、周期激活（Snake）与多尺度 STFT 判别器监督，进一步逼近真人自然度。
+        当前发布为 <strong>v4</strong> 检查点：在 0-ms 时长对齐（<code>hop=300</code>）与真时域 32 谐波 Source-Filter iSTFT 的基础上，解码器引入 <code>Snake</code> 周期激活、暖声门谐波滚降（<code>1/k^0.75</code>）、<code>π·tanh</code> 平滑有界相位与 5 尺度复数 STFT 判别器（Real + Imag），针对 v3 的机械电音感设计（主观听感待确认），独立前端 CER 进一步降至 <strong>4.71%</strong>，纯 JS 浏览器推理达 <strong>14.0× 实时</strong>。
       </p>
     </section>
 

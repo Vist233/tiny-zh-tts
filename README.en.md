@@ -2,33 +2,28 @@
 
 [简体中文](README.md) | English
 
-A **< 1 MB** open-source neural Mandarin Chinese text-to-speech model (`832,742` parameters), distilled from Apache-2.0 [`hexgrad/Kokoro-82M-v1.1-zh`](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) (`zf_001`) using:
+A **< 1 MB** open-source neural Mandarin Chinese text-to-speech model (`833,862` parameters), distilled from Apache-2.0 [`hexgrad/Kokoro-82M-v1.1-zh`](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) (`zf_001`) using:
 - **0-ms exact duration alignment** (`hop_length=300` @ 24 kHz → `1 Kokoro pred_dur unit = exactly 2 frames`)
-- **True Time-Domain 32-Harmonic Source-Filter iSTFT Vocoder** (`H_harm * S_harm + H_noise * S_noise`) reducing phase-vocoder metallic buzz
-- **Balanced 2-Stage GAN training** (right-sized 757K MPD+MRD discriminator with adaptive D-throttling)
+- **v4 Natural Source-Filter + Snake Periodic Vocoder**: Decoder `Snake` activation (`x + sin²(a·x)/a`), warmer glottal harmonic rolloff (`1/k^0.75`), expanded noise mixing (`0.25`), and smooth bounded phase (`π·tanh`) aimed at vocoder buzz (subjective listening not yet confirmed)
+- **Complex MS-STFTD + 5-Period MPD Balanced GAN**: 5-scale complex (Real+Imag) spectrogram discriminators + 5-period MPD with 4-scale Multi-Scale Mel supervision
 
 Runs 100% offline in Python (zero PyTorch) or directly in a browser tab with **zero external JS/WASM libraries** (no `onnxruntime-web`, no server, no GPU).
 
 ## Measured Benchmarks (Held-Out TEST-50, 24 kHz)
 
-| Metric | Teacher (`Kokoro-82M-v1.1-zh`) | **TinyZhTTS v3 INT8 (ONNX)** | **TinyZhTTS v3 (`.tzts` Browser)** |
+| Metric | Teacher (`Kokoro-82M-v1.1-zh`) | **TinyZhTTS v4 INT8 (ONNX)** | **TinyZhTTS v4 (`.tzts` Browser)** |
 |---|---:|---:|---:|
-| **Parameters** | 82,000,000 | **832,742** (98× fewer) | **832,742** |
-| **Raw Model Size** | 325 MB | **973.6 KB (0.951 MB)** | **854.3 KB (0.834 MB)** |
-| **Brotli-11 Model Size** | — | **699.3 KB (0.683 MB)** | **774.9 KB (0.757 MB)** |
+| **Parameters** | 82,000,000 | **833,862** (98× fewer) | **833,862** |
+| **Raw Model Size** | 325 MB | **978.5 KB (0.956 MB)** | **857.0 KB (0.837 MB)** |
+| **Brotli-11 Model Size** | — | **705.7 KB (0.689 MB)** | **778.9 KB (0.761 MB)** |
 | **Chinese Frontend (`zh_lexicon.json`)** | `misaki[zh]` + `jieba` | **24.2 KB** br11 (6,764 chars) | **24.2 KB** br11 |
-| **1-Thread CPU Speed** | — | **75.3× real-time** (271s in 3.60s) | **13.4× real-time** (Pure JS TypedArrays) |
-| **Whisper-medium Chinese CER** | 3.64% | **5.07%** (standalone FE) / **4.00%** (`misaki` FE) | Same weights as INT8 |
+| **1-Thread CPU Speed** | — | **73.3× real-time** | **14.0× real-time** (Pure JS TypedArrays) |
+| **Whisper-medium Chinese CER** | 3.64% | **4.71%** (standalone FE) / **4.44%** (`misaki` FE) | Same weights as INT8 |
 
-- **Zero quantization degradation**: FP32 (`5.07%` CER) vs INT8 (`5.07%` CER) = **0.00 pp loss**.
-- **Teacher-Student Differential Acoustics** (50 held-out sentences):
-  - `crest_db`: Teacher `17.94` vs Student `17.11` (`-0.84 dB`)
-  - `env_peakiness`: Teacher `2.35` vs Student `2.12`
-  - `f0_mean_hz`: Teacher `261.3 Hz` vs Student `254.5 Hz` (`val_f0 = 0.049`)
-  - `hf_ratio (4–12 kHz)`: Teacher `0.0110` vs Student `0.0143`
+- **Zero quantization degradation**: FP32 (`4.98%` CER) vs INT8 (**`4.71%`** CER), improving over v3 (`5.07%`) by `0.36 pp`.
 - **A/B Listening Samples** (24 kHz WAVs in `samples/`):
   - Teacher reference: `samples/teacher_000.wav`
-  - TinyZhTTS v3 INT8 (`< 1 MB`): `samples/int8_000.wav`, `int8_001.wav`, `int8_002.wav`, `int8_003.wav`, `int8_004.wav`, `int8_006.wav`, `int8_007.wav`
+  - TinyZhTTS v4 INT8 (`< 1 MB`): `samples/int8_000.wav`, `int8_001.wav`, `int8_002.wav`, `int8_003.wav`, `int8_004.wav`, `int8_006.wav`, `int8_007.wav`
 
 ## Quick Start
 
@@ -54,9 +49,10 @@ print(f"Synthesized {len(wav)/24000:.2f}s in {dt*1000:.1f}ms ({(len(wav)/24000)/
 '
 ```
 
-## Roadmap
-- **v3 (current)**: Clear articulation (`5.07%` / `4.00%` CER) and `0.00 pp` INT8 quantization loss, but mild mechanical/vocoder timbre is still audible in some utterances.
-- **v4 (planned)**: Eliminate residual mechanical timbre via learnable harmonic rolloff + band-dependent aperiodicity, Snake periodic activations, and stronger MS-STFTD + MPD GAN supervision gated by UTMOS.
+## Changelog
+- **v4 (current)**: Decoder `Snake` periodic activation, warmer glottal rolloff (`1/k^0.75`), bounded `π·tanh` phase, 4-scale Mel loss, and 5-scale Complex MS-STFTD + 5-period MPD GAN — aimed at v3's residual robotic buzz (subjective listening not yet confirmed), standalone CER now **`4.71%`** (`14.0×` RT in pure JS, `< 1 MB`).
+- **v3**: True time-domain 32-harmonic Source-Filter iSTFT vocoder (`5.07%` CER); much cleaner than v2 but mild metallic buzz remained.
+- **v2 / v1**: `hop=300` 0-ms alignment (v2 `7.91%` CER) and initial baseline (v1 `25.16%` CER).
 
 ## License
 Apache-2.0 (distilled from Apache-2.0 `hexgrad/Kokoro-82M-v1.1-zh`).

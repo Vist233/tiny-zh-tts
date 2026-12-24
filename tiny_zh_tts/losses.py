@@ -91,6 +91,24 @@ class MelSpectrogramLoss(nn.Module):
         return F.l1_loss(self.mel(pred[..., :min_len]), self.mel(target[..., :min_len]))
 
 
+class MultiScaleMelLoss(nn.Module):
+    """Multi-scale Mel L1 loss (BigVGAN v2 / DAC recipe): sharpens both consonants and formants."""
+
+    def __init__(self, sr: int = 24000):
+        super().__init__()
+        self.mels = nn.ModuleList(
+            [
+                MelSpectrogramLoss(sr=sr, n_fft=256, hop_length=64, n_mels=40),
+                MelSpectrogramLoss(sr=sr, n_fft=512, hop_length=128, n_mels=64),
+                MelSpectrogramLoss(sr=sr, n_fft=1024, hop_length=300, n_mels=80),
+                MelSpectrogramLoss(sr=sr, n_fft=2048, hop_length=512, n_mels=128),
+            ]
+        )
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        return sum(m(pred, target) for m in self.mels) / len(self.mels)
+
+
 class PeriodDiscriminator(nn.Module):
     def __init__(self, period: int):
         super().__init__()
@@ -123,7 +141,9 @@ class PeriodDiscriminator(nn.Module):
         return x.flatten(1, -1), fmap
 
 
-class SpecDiscriminator(nn.Module):
+class ComplexSpecDiscriminator(nn.Module):
+    """EnCodec / Vocos-style Complex STFT Discriminator (Real + Imag): directly hears phase/metallic buzz."""
+
     def __init__(self, n_fft: int, hop_length: int, win_length: int):
         super().__init__()
         self.n_fft = n_fft
@@ -131,23 +151,22 @@ class SpecDiscriminator(nn.Module):
         self.win_length = win_length
         self.convs = nn.ModuleList(
             [
-                nn.utils.parametrizations.weight_norm(nn.Conv2d(1, 16, (3, 9), padding=(1, 4))),
-                nn.utils.parametrizations.weight_norm(nn.Conv2d(16, 16, (3, 9), stride=(1, 2), padding=(1, 4))),
-                nn.utils.parametrizations.weight_norm(nn.Conv2d(16, 16, (3, 9), stride=(1, 2), padding=(1, 4))),
-                nn.utils.parametrizations.weight_norm(nn.Conv2d(16, 16, (3, 9), stride=(1, 2), padding=(1, 4))),
-                nn.utils.parametrizations.weight_norm(nn.Conv2d(16, 16, (3, 3), padding=(1, 1))),
+                nn.utils.parametrizations.weight_norm(nn.Conv2d(2, 24, (3, 9), padding=(1, 4))),
+                nn.utils.parametrizations.weight_norm(nn.Conv2d(24, 24, (3, 9), stride=(1, 2), padding=(1, 4))),
+                nn.utils.parametrizations.weight_norm(nn.Conv2d(24, 24, (3, 9), stride=(1, 2), padding=(1, 4))),
+                nn.utils.parametrizations.weight_norm(nn.Conv2d(24, 24, (3, 9), stride=(1, 2), padding=(1, 4))),
+                nn.utils.parametrizations.weight_norm(nn.Conv2d(24, 24, (3, 3), padding=(1, 1))),
             ]
         )
-        self.post = nn.utils.parametrizations.weight_norm(nn.Conv2d(16, 1, (3, 3), padding=(1, 1)))
+        self.post = nn.utils.parametrizations.weight_norm(nn.Conv2d(24, 1, (3, 3), padding=(1, 1)))
 
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, List[torch.Tensor]]:
         # x: [B, 1, T]
         wav = x.squeeze(1)
         win = torch.hann_window(self.win_length, device=wav.device, dtype=wav.dtype)
         stft = torch.stft(wav, self.n_fft, self.hop_length, self.win_length, window=win, return_complex=True)
-        mag = torch.sqrt(stft.real.pow(2) + stft.imag.pow(2) + 1e-7).unsqueeze(1)
+        h = torch.stack([stft.real, stft.imag], dim=1)  # [B, 2, F, T]
         fmap = []
-        h = mag
         for conv in self.convs:
             h = F.leaky_relu(conv(h), 0.1)
             fmap.append(h)
@@ -157,16 +176,18 @@ class SpecDiscriminator(nn.Module):
 
 
 class CombinedDiscriminator(nn.Module):
-    """MPD (periods 2,3,5,7) + MRD (ffts 512, 1024, 2048)."""
+    """V4: MPD (periods 2,3,5,7,11) + 5-scale Complex MS-STFTD (128..2048, Real+Imag)."""
 
     def __init__(self):
         super().__init__()
-        self.mpd = nn.ModuleList([PeriodDiscriminator(p) for p in (2, 3, 5, 7)])
+        self.mpd = nn.ModuleList([PeriodDiscriminator(p) for p in (2, 3, 5, 7, 11)])
         self.mrd = nn.ModuleList(
             [
-                SpecDiscriminator(512, 128, 512),
-                SpecDiscriminator(1024, 256, 1024),
-                SpecDiscriminator(2048, 512, 2048),
+                ComplexSpecDiscriminator(128, 32, 128),
+                ComplexSpecDiscriminator(256, 64, 256),
+                ComplexSpecDiscriminator(512, 128, 512),
+                ComplexSpecDiscriminator(1024, 256, 1024),
+                ComplexSpecDiscriminator(2048, 512, 2048),
             ]
         )
 
