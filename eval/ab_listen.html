@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyZhTTS Golden-12 盲测听感验收</title>
+<style>
+  :root { --bg:#fbfbf9; --card:#ffffff; --ink:#191c1a; --muted:#5f6661; --line:#e3e6e2; --accent:#1f4e3d; --accent-soft:#eef4f1; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif; line-height:1.6; }
+  main { max-width:860px; margin:0 auto; padding:28px 20px 64px; }
+  h1 { font-size:22px; margin:0 0 6px; font-weight:600; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 20px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:12px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; margin-bottom:20px; font-size:13px; }
+  .btn { appearance:none; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:6px 12px; border-radius:6px; cursor:pointer; font-size:13px; }
+  .btn:hover { border-color:#9aa39d; }
+  .btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn.active { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:14px; }
+  .meta { display:flex; justify-content:space-between; color:var(--muted); font-size:12px; margin-bottom:6px; }
+  .text { font-size:16px; margin:0 0 12px; font-weight:500; }
+  .players { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px; margin-bottom:12px; }
+  .slot { padding:10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
+  .slot-label { font-size:12px; color:var(--muted); margin-bottom:6px; display:flex; justify-content:space-between; }
+  audio { width:100%; height:34px; }
+  .votes { display:flex; gap:8px; flex-wrap:wrap; }
+  .summary { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-top:20px; display:none; }
+  pre { background:var(--bg); border:1px solid var(--line); padding:12px; border-radius:6px; font-size:12px; overflow:auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TinyZhTTS Golden-12 盲测听感验收</h1>
+  <p class="sub">每条样本的 A / B 顺序已随机打乱，隐藏模型名。听完选出更像真人的一方（总计 12 句，约 1 分钟）。</p>
+  <div class="bar">
+    <span id="progress">已评 0 / 0</span>
+    <button class="btn primary" id="revealBtn">揭晓模型并汇总</button>
+    <button class="btn" id="copyBtn">复制 JSON 结论</button>
+    <span id="status" style="color:var(--muted)"></span>
+  </div>
+  <div id="list"></div>
+  <div class="summary" id="summary">
+    <h2 style="font-size:16px;margin:0 0 8px;">盲测揭晓结果</h2>
+    <div id="tally" style="font-size:14px;margin-bottom:10px;"></div>
+    <pre id="jsonOut"></pre>
+  </div>
+</main>
+<script>
+const LABELS = ["A", "B", "C"];
+let manifest = null;
+let items = [];
+let revealed = false;
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function updateProgress() {
+  const done = items.filter(x => x.vote).length;
+  document.getElementById("progress").textContent = `已评 ${done} / ${items.length}`;
+}
+
+function render() {
+  const root = document.getElementById("list");
+  root.innerHTML = "";
+  items.forEach((it, idx) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    const slotHtml = it.order.map((cand, si) => {
+      const tag = LABELS[si];
+      const rev = revealed ? `<strong>${cand.model}</strong>` : `候选 ${tag}`;
+      return `<div class="slot">
+        <div class="slot-label"><span>${rev}</span><span>${tag}</span></div>
+        <audio controls preload="none" src="${cand.src}"></audio>
+      </div>`;
+    }).join("");
+
+    const voteOpts = [
+      ...it.order.map((_, si) => ({ key: LABELS[si], label: `${LABELS[si]} 更像人` })),
+      { key: "BOTH_OK", label: "都很自然（无机械声）" },
+      { key: "BOTH_ROBOTIC", label: "都有明显机械声" },
+    ];
+    const btns = voteOpts.map(o =>
+      `<button class="btn ${it.vote === o.key ? "active" : ""}" data-idx="${idx}" data-v="${o.key}">${o.label}</button>`
+    ).join("");
+
+    card.innerHTML = `
+      <div class="meta"><span>#${it.id} · ${it.bucket}</span><span>${it.vote ? "已评: " + it.vote : "未评"}</span></div>
+      <p class="text">${it.text}</p>
+      <div class="players">${slotHtml}</div>
+      <div class="votes">${btns}</div>
+    `;
+    root.appendChild(card);
+  });
+
+  root.querySelectorAll(".votes .btn").forEach(b => {
+    b.onclick = () => {
+      const idx = Number(b.dataset.idx);
+      items[idx].vote = b.dataset.v;
+      updateProgress();
+      render();
+      if (revealed) computeSummary();
+    };
+  });
+}
+
+function computeSummary() {
+  const wins = {};
+  let bothOk = 0, bothRobotic = 0, unvoted = 0;
+  const details = items.map(it => {
+    let winnerModel = null;
+    if (!it.vote) unvoted++;
+    else if (it.vote === "BOTH_OK") bothOk++;
+    else if (it.vote === "BOTH_ROBOTIC") bothRobotic++;
+    else {
+      const si = LABELS.indexOf(it.vote);
+      if (si >= 0) {
+        winnerModel = it.order[si].model;
+        wins[winnerModel] = (wins[winnerModel] || 0) + 1;
+      }
+    }
+    return { id: it.id, bucket: it.bucket, vote: it.vote || null, winner: winnerModel };
+  });
+  const payload = { created_at: new Date().toISOString(), wins, both_ok: bothOk, both_robotic: bothRobotic, unvoted, details };
+  const tallyStr = Object.entries(wins).map(([k, v]) => `${k}: ${v} 票`).join(" · ")
+    + ` · 都很自然: ${bothOk} · 都有机械声: ${bothRobotic}`;
+  document.getElementById("tally").textContent = tallyStr;
+  document.getElementById("jsonOut").textContent = JSON.stringify(payload, null, 2);
+  document.getElementById("summary").style.display = "block";
+  return payload;
+}
+
+document.getElementById("revealBtn").onclick = () => {
+  revealed = true;
+  render();
+  computeSummary();
+};
+
+document.getElementById("copyBtn").onclick = async () => {
+  const data = computeSummary();
+  await navigator.clipboard.writeText(JSON.stringify(data));
+  document.getElementById("status").textContent = "已复制 JSON 到剪贴板";
+};
+
+fetch("./ab_manifest.json")
+  .then(r => { if (!r.ok) throw new Error("未找到 eval/ab_manifest.json，请先生成对比样本"); return r.json(); })
+  .then(data => {
+    manifest = data;
+    items = data.items.map(it => ({ ...it, order: shuffle(it.candidates), vote: null }));
+    updateProgress();
+    render();
+  })
+  .catch(err => {
+    document.getElementById("list").innerHTML = `<div class="card">${err.message}</div>`;
+  });
+</script>
+</body>
+</html>

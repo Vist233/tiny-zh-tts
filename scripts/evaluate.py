@@ -52,8 +52,13 @@ def main():
     samples_dir.mkdir(parents=True, exist_ok=True)
 
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
-    cfg = TinyZhTTSConfig(**ck["cfg"])
-    model = TinyZhTTS(cfg)
+    if ck["cfg"].get("arch") == "vocos_v8_adaln":
+        from tiny_zh_tts.model_v8 import TinyZhTTSV8, TinyZhTTSV8Config
+        cfg = TinyZhTTSV8Config(**ck["cfg"])
+        model = TinyZhTTSV8(cfg)
+    else:
+        cfg = TinyZhTTSConfig(**ck["cfg"])
+        model = TinyZhTTS(cfg)
     model.load_state_dict(ck["model"])
     model.eval()
     print(f"Loaded {args.ckpt} (epoch={ck.get('epoch')}, params={model.count_parameters():,})")

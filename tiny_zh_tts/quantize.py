@@ -1,5 +1,5 @@
 """
-Export TinyZhTTS v4 (Source-Filter Harmonic+Noise iSTFT + Snake Decoder) to:
+Export TinyZhTTS v6 (Pure Vocos + Latent Prosody) to:
 1) Split ONNX (encoder + decoder) with INT8 quantization (< 1 MB total raw, < 0.7 MB brotli)
 2) Single-file compact binary (.tzts) with INT8 per-row quantization for zero-dependency JS/WASM
 """
@@ -33,8 +33,8 @@ class _DecoderExport(nn.Module):
         self.model = model
 
     def forward(self, expanded: torch.Tensor, pos_feat: torch.Tensor):
-        h_harm_mag, h_harm_phase, h_noise_mag, pred_log_f0, _, pred_uv = self.model.predict_filter(expanded, pos_feat)
-        return h_harm_mag, h_harm_phase, h_noise_mag, pred_log_f0, pred_uv
+        mag, phase, pred_log_f0, _, pred_uv = self.model.predict_istft(expanded, pos_feat)
+        return mag, phase, pred_log_f0, pred_uv
 
 
 def export_onnx(
@@ -62,20 +62,20 @@ def export_onnx(
         dynamo=False,
     )
 
-    exp_dummy = torch.randn(1, model.cfg.enc_dim, 64, dtype=torch.float32)
-    pos_dummy = torch.randn(1, 2, 64, dtype=torch.float32)
+    T_fr_dummy = 64
+    exp_dummy = torch.randn(1, model.cfg.enc_dim, T_fr_dummy, dtype=torch.float32)
+    pos_dummy = torch.randn(1, 2, T_fr_dummy, dtype=torch.float32)
     torch.onnx.export(
         _DecoderExport(model),
         (exp_dummy, pos_dummy),
         str(dec_fp32),
         input_names=["expanded", "pos_feat"],
-        output_names=["h_harm_mag", "h_harm_phase", "h_noise_mag", "pred_log_f0", "pred_uv"],
+        output_names=["spec_mag", "spec_phase", "pred_log_f0", "pred_uv"],
         dynamic_axes={
             "expanded": {2: "T_fr"},
             "pos_feat": {2: "T_fr"},
-            "h_harm_mag": {2: "T_fr"},
-            "h_harm_phase": {2: "T_fr"},
-            "h_noise_mag": {2: "T_fr"},
+            "spec_mag": {2: "T_stft"},
+            "spec_phase": {2: "T_stft"},
             "pred_log_f0": {1: "T_fr"},
             "pred_uv": {1: "T_fr"},
         },
@@ -110,11 +110,12 @@ def export_tzts_binary(model: TinyZhTTS, out_path: str | Path) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sd = model.eval().cpu().state_dict()
 
+    skip_buffers = {"window", "istft_window"}
     header_entries = []
     blobs = bytearray()
 
     for name, tensor in sd.items():
-        if name == "window":
+        if name in skip_buffers:
             continue
         arr = tensor.detach().cpu().numpy().astype(np.float32)
         shape = list(arr.shape)
@@ -155,8 +156,7 @@ def export_tzts_binary(model: TinyZhTTS, out_path: str | Path) -> int:
                 "data_len": len(data_bytes),
             })
 
-    fmt = "tzts-v4" if getattr(model.cfg, "use_snake", False) else "tzts-v3"
-    meta = {"format": fmt, "config": model.cfg.__dict__, "tensors": header_entries}
+    meta = {"format": "tzts-v6", "config": model.cfg.__dict__, "tensors": header_entries}
     meta_bytes = json.dumps(meta, separators=(",", ":")).encode("utf-8")
 
     with open(out_path, "wb") as f:

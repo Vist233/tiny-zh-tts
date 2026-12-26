@@ -1,0 +1,101 @@
+{
+  "label": "v10b_polish",
+  "n": 100,
+  "cpu_1thread_x_realtime": 364.47,
+  "cer_overall_pct": 4.16,
+  "cer_by_bucket_pct": {
+    "baseline": 0.23,
+    "sustained_vowels": 4.99,
+    "sibilants_fricatives": 7.16,
+    "tone_prosody": 4.22,
+    "frontend_stress": 4.36,
+    "long_expressive": 4.2
+  },
+  "audit": {
+    "label": "v10b_polish",
+    "n": 100,
+    "student": {
+      "crest_db": 17.9427,
+      "lf_ratio_0_500": 0.5853,
+      "mf_ratio_1k_4k": 0.0849,
+      "hf_ratio_4k_12k": 0.0145,
+      "air_ratio_8k_12k": 0.0091,
+      "spectral_flatness": 0.0425,
+      "env_peakiness": 2.3248,
+      "hnr_db": 5.4475,
+      "f0_mean_hz": 258.269,
+      "f0_std_hz": 40.1395,
+      "f0_range_p90_p10": 93.5999,
+      "f0_delta_p90_hz": 18.1172,
+      "voiced_ratio": 0.5975
+    },
+    "teacher": {
+      "crest_db": 18.0452,
+      "lf_ratio_0_500": 0.5614,
+      "mf_ratio_1k_4k": 0.0921,
+      "hf_ratio_4k_12k": 0.0107,
+      "air_ratio_8k_12k": 0.0056,
+      "spectral_flatness": 0.0409,
+      "env_peakiness": 2.3325,
+      "hnr_db": 5.9843,
+      "f0_mean_hz": 261.253,
+      "f0_std_hz": 40.7862,
+      "f0_range_p90_p10": 100.8999,
+      "f0_delta_p90_hz": 18.1566,
+      "voiced_ratio": 0.5625
+    },
+    "diff_student_minus_teacher": {
+      "crest_db": -0.1025,
+      "lf_ratio_0_500": 0.0239,
+      "mf_ratio_1k_4k": -0.0072,
+      "hf_ratio_4k_12k": 0.0038,
+      "air_ratio_8k_12k": 0.0035,
+      "spectral_flatness": 0.0016,
+      "env_peakiness": -0.0077,
+      "hnr_db": -0.5369,
+      "f0_mean_hz": -2.9839,
+      "f0_std_hz": -0.6467,
+      "f0_range_p90_p10": -7.3,
+      "f0_delta_p90_hz": -0.0394,
+      "voiced_ratio": 0.035
+    },
+    "by_bucket": {
+      "baseline": {
+        "n": 20,
+        "air_8k_12k": 0.00774,
+        "hnr_db": 5.6,
+        "f0_range": 92.9
+      },
+      "sustained_vowels": {
+        "n": 20,
+        "air_8k_12k": 0.00666,
+        "hnr_db": 5.44,
+        "f0_range": 94.1
+      },
+      "sibilants_fricatives": {
+        "n": 20,
+        "air_8k_12k": 0.01332,
+        "hnr_db": 5.32,
+        "f0_range": 95.3
+      },
+      "tone_prosody": {
+        "n": 15,
+        "air_8k_12k": 0.00912,
+        "hnr_db": 5.27,
+        "f0_range": 93.4
+      },
+      "frontend_stress": {
+        "n": 15,
+        "air_8k_12k": 0.00981,
+        "hnr_db": 5.42,
+        "f0_range": 93.9
+      },
+      "long_expressive": {
+        "n": 10,
+        "air_8k_12k": 0.00737,
+        "hnr_db": 5.72,
+        "f0_range": 90.3
+      }
+    }
+  }
+}

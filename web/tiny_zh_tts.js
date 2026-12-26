@@ -1,88 +1,91 @@
 /**
- * TinyZhTTS v2 — Zero-Dependency Browser Chinese TTS Engine (Pure JS + TypedArrays).
- * Runs the packed .tzts INT8 model (~825 KB raw) + compact Chinese lexicon (~28 KB br)
- * directly in the browser with NO onnxruntime-web and NO server.
+ * TinyZhTTS v6 — Zero-Dependency Pure-JS Mandarin TTS Inference Engine
+ * Architecture: Pure Vocos (ConvNeXt GELU -> Direct Complex iSTFT, Zero Synthetic Sine/Noise Comb)
+ * Loads single-file INT8 `.tzts` (~862 KB) + `zh_lexicon.json` (~24 KB br11).
+ * Zero external libraries (no onnxruntime-web, no WASM, no server).
  */
 
-const PUNCT_MAP = {
-  "，": ", ", ",": ", ", "、": ", ", "；": "; ", ";": "; ", "：": ": ", ":": ": ",
-  "。": ". ", ".": ". ", "…": ". ", "\n": ". ",
-  "？": "? ", "?": "? ", "！": "! ", "!": "! ",
-  " ": " ", "\t": " ", "—": ", ", "-": " "
-};
-
-const DIGITS_ZH = "零一二三四五六七八九";
-
-function intToZh(n) {
-  if (n === 0) return "零";
-  if (n < 0) return "负" + intToZh(-n);
-  if (n >= 100000000) return String(n).split("").map(c => DIGITS_ZH[+c]).join("");
-  const units = [[10000,"万"],[1000,"千"],[100,"百"],[10,"十"],[1,""]];
-  let out = "", rem = n, needZero = false;
-  for (const [val, u] of units) {
-    const q = Math.floor(rem / val);
-    rem %= val;
-    if (q > 0) {
-      if (needZero) { out += "零"; needZero = false; }
-      if (val === 10000 && q >= 10) out += intToZh(q) + u;
-      else if (val === 10 && q === 1 && !out) out += "十";
-      else out += DIGITS_ZH[q] + u;
-    } else if (out) {
-      needZero = true;
-    }
-  }
-  return out;
-}
-
-function normalizeNumbers(text) {
-  text = text.replace(/(\d+(?:\.\d+)?)%/g, (_, g) => "百分之" + normalizeNumbers(g));
-  text = text.replace(/(\d+)\.(\d+)/g, (_, a, b) => intToZh(+a) + "点" + b.split("").map(c => DIGITS_ZH[+c]).join(""));
-  text = text.replace(/(\d{4})年/g, (_, a) => a.split("").map(c => DIGITS_ZH[+c]).join("") + "年");
-  text = text.replace(/\d+/g, s => (s.length > 6 || (s.length > 1 && s[0] === "0"))
-    ? s.split("").map(c => DIGITS_ZH[+c]).join("")
-    : intToZh(+s));
-  return text.replaceAll("MB", "兆").replaceAll("KB", "千字节").replaceAll("AI", "人工智能");
-}
-
-function f16ToF32(h) {
-  const s = (h & 0x8000) >> 15, e = (h & 0x7c00) >> 10, f = h & 0x03ff;
+function float16ToFloat32(h) {
+  const s = (h & 0x8000) >> 15;
+  const e = (h & 0x7c00) >> 10;
+  const f = h & 0x03ff;
   if (e === 0) return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024);
   if (e === 31) return f ? NaN : (s ? -Infinity : Infinity);
   return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
 }
 
-function fftRadix2(re, im, inverse) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      let t = re[i]; re[i] = re[j]; re[j] = t;
-      t = im[i]; im[i] = im[j]; im[j] = t;
+const INITIALS = new Set([
+  "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
+  "j", "q", "x", "zh", "ch", "sh", "r", "z", "c", "s",
+]);
+
+const INITIAL_IPA = {
+  b: "p", p: "pʰ", m: "m", f: "f", d: "t", t: "tʰ", n: "n", l: "l",
+  g: "k", k: "kʰ", h: "x", j: "tɕ", q: "tɕʰ", x: "ɕ",
+  zh: "ʈʂ", ch: "ʈʂʰ", sh: "ʂ", r: "ɻ", z: "ts", c: "tsʰ", s: "s",
+};
+
+const FINAL_IPA = {
+  a: "a", o: "o", e: "ɤ", i: "i", u: "u", v: "y", er: "ɚ",
+  ai: "ai", ei: "ei", ao: "au", ou: "ou", an: "an", en: "ən", ang: "aŋ", eng: "əŋ", ong: "uŋ",
+  ia: "ia", ie: "iɛ", iao: "iau", iu: "iou", iou: "iou", ian: "iɛn", in: "in", iang: "iaŋ", ing: "iŋ", iong: "yŋ",
+  ua: "ua", uo: "uo", uai: "uai", ui: "uei", uei: "uei", uan: "uan", un: "uən", uen: "uən", uang: "uaŋ", ueng: "uəŋ",
+  ve: "yɛ", ue: "yɛ", van: "yɛn", vn: "yn",
+};
+
+const TONE_MARKS = { 1: "˥", 2: "˧˥", 3: "˨˩˦", 4: "˥˩", 5: "" };
+const PUNCT_MAP = {
+  "，": ",", "。": ".", "！": "!", "？": "?", "；": ";", "：": ":", "、": ",",
+  "（": "(", "）": ")", "「": '"', "」": '"', "“": '"', "”": '"', "—": "—", "…": "…",
+};
+
+function pinyinToIpa(py) {
+  let s = py.trim().toLowerCase().replace("ü", "v").replace("u:", "v");
+  let tone = 5;
+  if (s.length && /[1-5]/.test(s[s.length - 1])) {
+    tone = parseInt(s[s.length - 1], 10);
+    s = s.slice(0, -1);
+  }
+  let init = "", fin = s;
+  if (s.startsWith("y")) {
+    const rest = s.slice(1);
+    if (["u", "ue", "uan", "un"].includes(rest)) fin = "v" + rest.slice(1);
+    else if (rest.startsWith("i")) fin = rest;
+    else fin = "i" + rest;
+  } else if (s.startsWith("w")) {
+    const rest = s.slice(1);
+    fin = rest.startsWith("u") ? rest : "u" + rest;
+  } else if (s.length >= 2 && INITIALS.has(s.slice(0, 2))) {
+    init = s.slice(0, 2); fin = s.slice(2);
+  } else if (s.length >= 1 && INITIALS.has(s[0])) {
+    init = s[0]; fin = s.slice(1);
+  }
+  if (["j", "q", "x"].includes(init) && fin.startsWith("u")) fin = "v" + fin.slice(1);
+  let finIpa;
+  if (fin === "i" && ["zh", "ch", "sh", "r"].includes(init)) finIpa = "ɻ̩";
+  else if (fin === "i" && ["z", "c", "s"].includes(init)) finIpa = "ɹ̩";
+  else finIpa = FINAL_IPA[fin] || fin;
+  return (INITIAL_IPA[init] || "") + finIpa + (TONE_MARKS[tone] || "");
+}
+
+function linearUpsample1d(x, C, T, factor) {
+  const Tout = T * factor;
+  const out = new Float32Array(C * Tout);
+  const invF = 1.0 / factor;
+  for (let i = 0; i < Tout; i++) {
+    const src = (i + 0.5) * invF - 0.5;
+    let i0 = Math.floor(src);
+    let i1 = i0 + 1;
+    let w1 = src - i0;
+    if (i0 < 0) { i0 = 0; i1 = 0; w1 = 0; }
+    else if (i1 >= T) { i0 = T - 1; i1 = T - 1; w1 = 0; }
+    const w0 = 1.0 - w1;
+    for (let c = 0; c < C; c++) {
+      const base = c * T;
+      out[c * Tout + i] = x[base + i0] * w0 + x[base + i1] * w1;
     }
   }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (inverse ? 2 : -2) * Math.PI / len;
-    const wlenRe = Math.cos(ang), wlenIm = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let wRe = 1, wIm = 0;
-      const half = len >> 1;
-      for (let j = 0; j < half; j++) {
-        const uRe = re[i + j], uIm = im[i + j];
-        const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
-        const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
-        re[i + j] = uRe + vRe; im[i + j] = uIm + vIm;
-        re[i + j + half] = uRe - vRe; im[i + j + half] = uIm - vIm;
-        const nwRe = wRe * wlenRe - wIm * wlenIm;
-        wIm = wRe * wlenIm + wIm * wlenRe; wRe = nwRe;
-      }
-    }
-  }
-  if (inverse) {
-    const invN = 1 / n;
-    for (let i = 0; i < n; i++) { re[i] *= invN; im[i] *= invN; }
-  }
+  return out;
 }
 
 export class TinyZhTTS {
@@ -92,11 +95,64 @@ export class TinyZhTTS {
     this.vocab = lexData.vocab;
     this.chars = lexData.chars;
     this.words = lexData.words || {};
-    const winLen = cfg.win_length;
+
+    // Precompute radix-2 IFFT tables + Hann window for Vocos iSTFT (n_fft=1024 or 512)
+    const nFft = cfg.istft_n_fft || 1024;
+    const winLen = cfg.istft_win || nFft;
+    const nBins = (nFft >> 1) + 1;
+    this.istftNfft = nFft;
+    this.istftHop = cfg.istft_hop || 300;
+    this.istftBins = nBins;
     this.hann = new Float32Array(winLen);
     for (let i = 0; i < winLen; i++) {
-      this.hann[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / winLen);
+      this.hann[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / winLen);
     }
+    this.bitRev = new Int32Array(nFft);
+    const bits = Math.log2(nFft) | 0;
+    for (let i = 0; i < nFft; i++) {
+      let r = 0, x = i;
+      for (let b = 0; b < bits; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+      this.bitRev[i] = r;
+    }
+    this.fftCos = new Float32Array(nFft >> 1);
+    this.fftSin = new Float32Array(nFft >> 1);
+    for (let i = 0; i < (nFft >> 1); i++) {
+      const ang = (2 * Math.PI * i) / nFft; // +2pi for IFFT
+      this.fftCos[i] = Math.cos(ang);
+      this.fftSin[i] = Math.sin(ang);
+    }
+  }
+
+  _irfft(reHalf, imHalf, outRe, outIm) {
+    const N = this.istftNfft, half = N >> 1, rev = this.bitRev;
+    // Mirror Hermitian spectrum and bit-reverse load
+    for (let k = 0; k <= half; k++) {
+      outRe[rev[k]] = reHalf[k];
+      outIm[rev[k]] = imHalf[k];
+    }
+    for (let k = 1; k < half; k++) {
+      const m = N - k;
+      outRe[rev[m]] = reHalf[k];
+      outIm[rev[m]] = -imHalf[k];
+    }
+    for (let len = 2; len <= N; len <<= 1) {
+      const h = len >> 1, step = N / len;
+      for (let i = 0; i < N; i += len) {
+        for (let j = 0; j < h; j++) {
+          const tw = j * step;
+          const wr = this.fftCos[tw], wi = this.fftSin[tw];
+          const u = i + j, v = u + h;
+          const tr = outRe[v] * wr - outIm[v] * wi;
+          const ti = outRe[v] * wi + outIm[v] * wr;
+          outRe[v] = outRe[u] - tr;
+          outIm[v] = outIm[u] - ti;
+          outRe[u] += tr;
+          outIm[u] += ti;
+        }
+      }
+    }
+    const invN = 1.0 / N;
+    for (let i = 0; i < N; i++) outRe[i] *= invN;
   }
 
   static async load(modelUrl, lexiconUrl) {
@@ -119,12 +175,13 @@ export class TinyZhTTS {
         const scOff = base + t.scale_off;
         const qView = new Int8Array(buf, base + t.data_off, total);
         for (let r = 0; r < rows; r++) {
-          const s = f16ToF32(view.getUint16(scOff + r * 2, true)), off = r * cols;
-          for (let c = 0; c < cols; c++) out[off + c] = qView[off + c] * s;
+          const sc = float16ToFloat32(view.getUint16(scOff + r * 2, true));
+          const rowOff = r * cols;
+          for (let c = 0; c < cols; c++) out[rowOff + c] = qView[rowOff + c] * sc;
         }
       } else {
         const dOff = base + t.data_off;
-        for (let i = 0; i < total; i++) out[i] = f16ToF32(view.getUint16(dOff + i * 2, true));
+        for (let i = 0; i < total; i++) out[i] = float16ToFloat32(view.getUint16(dOff + i * 2, true));
       }
       weights[t.name] = { data: out, shape: t.shape };
     }
@@ -132,147 +189,206 @@ export class TinyZhTTS {
   }
 
   textToIds(text) {
-    text = normalizeNumbers(text);
-    const items = [];
-    for (let i = 0; i < text.length; ) {
+    const tokens = [];
+    const n = text.length;
+    let i = 0;
+    while (i < n) {
       let matched = false;
-      for (const wl of [4, 3, 2]) {
-        const sub = text.slice(i, i + wl);
-        if (sub in this.words) { items.push([sub, this.words[sub]]); i += wl; matched = true; break; }
+      for (const L of [4, 3, 2]) {
+        if (i + L <= n) {
+          const sub = text.slice(i, i + L);
+          if (this.words[sub]) {
+            for (const py of this.words[sub]) tokens.push(pinyinToIpa(py));
+            i += L; matched = true; break;
+          }
+        }
       }
       if (matched) continue;
-      const ch = text[i++];
-      if (ch in PUNCT_MAP) items.push([ch, null]);
-      else if (ch in this.chars) items.push([ch, this.chars[ch]]);
+      const ch = text[i];
+      if (this.chars[ch]) tokens.push(pinyinToIpa(this.chars[ch]));
+      else if (PUNCT_MAP[ch]) tokens.push(PUNCT_MAP[ch]);
+      else if (this.vocab[ch] !== undefined) tokens.push(ch);
+      i += 1;
     }
-    for (let i = 0; i < items.length - 1; i++) {
-      const [ch, ps] = items[i], [, nps] = items[i + 1];
-      if (!ps || !nps || ch.length !== 1) continue;
-      const last = ps[ps.length - 1];
-      if (last < "1" || last > "5") continue;
-      const m = nps.match(/[1-5]/);
-      if (!m) continue;
-      const t1 = +last, t2 = +m[0];
-      if (ch === "不" && t2 === 4) items[i][1] = ps.slice(0, -1) + "2";
-      else if (ch === "一" && t1 === 1) {
-        if (t2 === 4) items[i][1] = ps.slice(0, -1) + "2";
-        else if (t2 <= 3) items[i][1] = ps.slice(0, -1) + "4";
-      } else if (t1 === 3 && t2 === 3) items[i][1] = ps.slice(0, -1) + "2";
-    }
-    const psStr = items.map(([ch, ps]) => ps === null ? PUNCT_MAP[ch] : ps).join("").trim();
     const ids = [0];
-    for (const ch of psStr) {
-      if (ch in this.vocab) ids.push(this.vocab[ch]);
+    for (const tok of tokens) {
+      for (const c of tok) {
+        if (this.vocab[c] !== undefined) ids.push(this.vocab[c]);
+      }
     }
     ids.push(0);
     return ids;
   }
 
-  _conv1d(x, C_in, T, prefix, groups = 1) {
-    const w = this.w[prefix + ".weight"], b = this.w[prefix + ".bias"];
-    const C_out = w.shape[0], C_per_g = w.shape[1], K = w.shape[2], pad = K >> 1;
-    const out = new Float32Array(C_out * T), wd = w.data, bd = b ? b.data : null;
-    if (groups === C_in && C_out === C_in) {
-      for (let c = 0; c < C_out; c++) {
-        const bias = bd ? bd[c] : 0, xOff = c * T, wOff = c * K;
-        for (let t = 0; t < T; t++) {
-          let acc = bias;
+  _conv1d(x, Cin, T, prefix, stride = 1, dilation = 1, padOverride = null) {
+    const wt = this.w[prefix + ".weight"];
+    const bt = this.w[prefix + ".bias"];
+    const [Cout, Cgrp, K] = wt.shape;
+    const wd = wt.data, bd = bt ? bt.data : null;
+    const isDepthwise = Cgrp === 1 && Cout === Cin;
+    const pad = padOverride !== null ? padOverride : ((K - 1) * dilation) >> 1;
+    const Tout = Math.floor((T + 2 * pad - dilation * (K - 1) - 1) / stride) + 1;
+    const out = new Float32Array(Cout * Tout);
+
+    if (isDepthwise) {
+      for (let c = 0; c < Cout; c++) {
+        const b = bd ? bd[c] : 0;
+        const xOff = c * T, wOff = c * K, oOff = c * Tout;
+        for (let t = 0; t < Tout; t++) {
+          let sum = b;
+          const base = t * stride - pad;
           for (let k = 0; k < K; k++) {
-            const ti = t + k - pad;
-            if (ti >= 0 && ti < T) acc += x[xOff + ti] * wd[wOff + k];
+            const ti = base + k * dilation;
+            if (ti >= 0 && ti < T) sum += x[xOff + ti] * wd[wOff + k];
           }
-          out[xOff + t] = acc;
+          out[oOff + t] = sum;
         }
       }
-      return out;
-    }
-    for (let co = 0; co < C_out; co++) {
-      const bias = bd ? bd[co] : 0, oOff = co * T;
-      for (let t = 0; t < T; t++) out[oOff + t] = bias;
-      for (let ci = 0; ci < C_in; ci++) {
-        const xOff = ci * T, wBase = (co * C_per_g + ci) * K;
-        if (K === 1) {
-          const wv = wd[wBase];
-          for (let t = 0; t < T; t++) out[oOff + t] += x[xOff + t] * wv;
-        } else {
-          for (let k = 0; k < K; k++) {
-            const wv = wd[wBase + k], shift = k - pad;
-            const tStart = Math.max(0, -shift), tEnd = Math.min(T, T - shift);
-            for (let t = tStart; t < tEnd; t++) out[oOff + t] += x[xOff + t + shift] * wv;
+    } else if (K === 1 && stride === 1) {
+      for (let co = 0; co < Cout; co++) {
+        const b = bd ? bd[co] : 0;
+        const wOff = co * Cin, oOff = co * Tout;
+        for (let t = 0; t < Tout; t++) out[oOff + t] = b;
+        for (let ci = 0; ci < Cin; ci++) {
+          const wVal = wd[wOff + ci];
+          const xOff = ci * T;
+          for (let t = 0; t < Tout; t++) out[oOff + t] += x[xOff + t] * wVal;
+        }
+      }
+    } else {
+      for (let co = 0; co < Cout; co++) {
+        const b = bd ? bd[co] : 0;
+        const oOff = co * Tout;
+        for (let t = 0; t < Tout; t++) out[oOff + t] = b;
+        for (let ci = 0; ci < Cin; ci++) {
+          const xOff = ci * T;
+          const wOff = (co * Cin + ci) * K;
+          for (let t = 0; t < Tout; t++) {
+            const base = t * stride - pad;
+            let sum = 0;
+            for (let k = 0; k < K; k++) {
+              const ti = base + k * dilation;
+              if (ti >= 0 && ti < T) sum += x[xOff + ti] * wd[wOff + k];
+            }
+            out[oOff + t] += sum;
           }
         }
       }
     }
-    return out;
+    return { data: out, T: Tout, C: Cout };
+  }
+
+  _snake1dInPlace(x, C, T, alphaName) {
+    const aRaw = this.w[alphaName].data;
+    for (let c = 0; c < C; c++) {
+      const v = aRaw[c];
+      const a = (v > 20 ? v : Math.log1p(Math.exp(v))) + 1e-4;
+      const invA = 1.0 / a;
+      const off = c * T;
+      for (let t = 0; t < T; t++) {
+        const xt = x[off + t];
+        const s = Math.sin(a * xt);
+        x[off + t] = xt + s * s * invA;
+      }
+    }
   }
 
   _layerNormTime(x, C, T, prefix) {
-    const gw = this.w[prefix + ".weight"].data, gb = this.w[prefix + ".bias"].data;
+    const g = this.w[prefix + ".weight"].data;
+    const b = this.w[prefix + ".bias"].data;
     const out = new Float32Array(C * T);
     for (let t = 0; t < T; t++) {
       let mean = 0;
       for (let c = 0; c < C; c++) mean += x[c * T + t];
       mean /= C;
-      let vs = 0;
-      for (let c = 0; c < C; c++) { const d = x[c * T + t] - mean; vs += d * d; }
-      const inv = 1 / Math.sqrt(vs / C + 1e-5);
-      for (let c = 0; c < C; c++) out[c * T + t] = (x[c * T + t] - mean) * inv * gw[c] + gb[c];
+      let vr = 0;
+      for (let c = 0; c < C; c++) { const d = x[c * T + t] - mean; vr += d * d; }
+      const inv = 1 / Math.sqrt(vr / C + 1e-5);
+      for (let c = 0; c < C; c++) out[c * T + t] = (x[c * T + t] - mean) * inv * g[c] + b[c];
     }
     return out;
   }
 
-  _linearTime(x, C_in, T, prefix, gelu = false) {
-    const w = this.w[prefix + ".weight"], b = this.w[prefix + ".bias"].data;
-    const C_out = w.shape[0], wd = w.data, out = new Float32Array(C_out * T);
-    const SQRT2_INV = 0.7071067811865476;
-    for (let co = 0; co < C_out; co++) {
-      const oOff = co * T, wOff = co * C_in, bias = b[co];
-      for (let t = 0; t < T; t++) out[oOff + t] = bias;
-      for (let ci = 0; ci < C_in; ci++) {
-        const wv = wd[wOff + ci], xOff = ci * T;
-        for (let t = 0; t < T; t++) out[oOff + t] += x[xOff + t] * wv;
+  _linearTime(x, Cin, T, prefix, actMode = "none", snakeAlphaName = null) {
+    const wt = this.w[prefix + ".weight"];
+    const bt = this.w[prefix + ".bias"];
+    const Cout = wt.shape[0];
+    const wd = wt.data, bd = bt.data;
+    const out = new Float32Array(Cout * T);
+    let snakeA = null;
+    if (actMode === "snake" && snakeAlphaName && this.w[snakeAlphaName]) {
+      const raw = this.w[snakeAlphaName].data;
+      snakeA = new Float32Array(Cout);
+      for (let c = 0; c < Cout; c++) {
+        const v = raw[c];
+        snakeA[c] = (v > 20 ? v : Math.log1p(Math.exp(v))) + 1e-4;
       }
-      if (gelu) {
-        for (let t = 0; t < T; t++) {
-          const v = out[oOff + t], z = Math.abs(v * SQRT2_INV), tt = 1 / (1 + 0.3275911 * z);
-          const erf = 1 - (((((1.061405429 * tt - 1.453152027) * tt) + 1.421413741) * tt - 0.284496736) * tt + 0.254829592) * tt * Math.exp(-z * z);
-          out[oOff + t] = 0.5 * v * (1 + (v >= 0 ? erf : -erf));
+    }
+    for (let co = 0; co < Cout; co++) {
+      const b = bd[co], wOff = co * Cin, oOff = co * T;
+      for (let t = 0; t < T; t++) {
+        let sum = b;
+        for (let ci = 0; ci < Cin; ci++) sum += wd[wOff + ci] * x[ci * T + t];
+        if (actMode === "gelu") {
+          sum = 0.5 * sum * (1 + Math.tanh(0.7978845608 * (sum + 0.044715 * sum * sum * sum)));
+        } else if (actMode === "snake" && snakeA) {
+          const a = snakeA[co];
+          const s = Math.sin(a * sum);
+          sum = sum + (s * s) / a;
         }
+        out[oOff + t] = sum;
       }
     }
     return out;
   }
 
-  _convnextStack(x, C, T, prefix, nLayers) {
-    for (let i = 0; i < nLayers; i++) {
-      const p = `${prefix}.${i}`;
-      let h = this._conv1d(x, C, T, `${p}.dwconv`, C);
+  _convnextStack(x, C, T, prefix, nLayers, cond = null, condDim = 0) {
+    let cur = x;
+    for (let l = 0; l < nLayers; l++) {
+      const p = `${prefix}.${l}`;
+      let h = this._conv1d(cur, C, T, `${p}.dwconv`).data;
       h = this._layerNormTime(h, C, T, `${p}.norm`);
-      const snakeW = this.w[`${p}.snake_alpha`];
-      if (snakeW) {
-        h = this._linearTime(h, C, T, `${p}.pwconv1`, false);
-        const hidden = snakeW.shape[0], ad = snakeW.data;
-        for (let c = 0; c < hidden; c++) {
-          const a = Math.abs(ad[c]) + 1e-4, off = c * T;
-          for (let t = 0; t < T; t++) {
-            const v = h[off + t], s = Math.sin(a * v);
-            h[off + t] = v + (s * s) / a;
-          }
+      if (cond && this.w[`${p}.film.weight`]) {
+        const ss = this._linearTime(cond, condDim, T, `${p}.film`, "none");
+        for (let c = 0; c < C; c++) {
+          const off = c * T, sOff = (C + c) * T;
+          for (let t = 0; t < T; t++) h[off + t] = h[off + t] * (1 + ss[off + t]) + ss[sOff + t];
         }
-      } else {
-        h = this._linearTime(h, C, T, `${p}.pwconv1`, true);
       }
+      const snakeKey = `${p}.snake_alpha`;
+      const hasSnake = !!this.w[snakeKey];
+      h = this._linearTime(h, C, T, `${p}.pwconv1`, hasSnake ? "snake" : "gelu", snakeKey);
       const hidden = this.w[`${p}.pwconv1.weight`].shape[0];
-      h = this._linearTime(h, hidden, T, `${p}.pwconv2`, false);
+      h = this._linearTime(h, hidden, T, `${p}.pwconv2`, "none");
       const gamma = this.w[`${p}.gamma`].data;
       const next = new Float32Array(C * T);
       for (let c = 0; c < C; c++) {
         const g = gamma[c], off = c * T;
-        for (let t = 0; t < T; t++) next[off + t] = x[off + t] + h[off + t] * g;
+        for (let t = 0; t < T; t++) next[off + t] = cur[off + t] + h[off + t] * g;
       }
-      x = next;
+      cur = next;
     }
-    return x;
+    return cur;
+  }
+
+  _mrfSnakeStack(x, C, T, prefix, dilations) {
+    let cur = x;
+    for (let i = 0; i < dilations.length; i++) {
+      const p = `${prefix}.${i}`;
+      let h = this._conv1d(cur, C, T, `${p}.dw`, 1, dilations[i]).data;
+      this._snake1dInPlace(h, C, T, `${p}.snake1.alpha`);
+      h = this._conv1d(h, C, T, `${p}.pw1`, 1, 1).data;
+      this._snake1dInPlace(h, C, T, `${p}.snake2.alpha`);
+      h = this._conv1d(h, C, T, `${p}.pw2`, 1, 1).data;
+      const gamma = this.w[`${p}.gamma`].data;
+      const next = new Float32Array(C * T);
+      for (let c = 0; c < C; c++) {
+        const g = gamma[c], off = c * T;
+        for (let t = 0; t < T; t++) next[off + t] = cur[off + t] + h[off + t] * g;
+      }
+      cur = next;
+    }
+    return cur;
   }
 
   synth(text, speed = 1.0) {
@@ -281,20 +397,22 @@ export class TinyZhTTS {
     const ph = this.textToIds(text);
     const T_ph = ph.length;
 
+    // 1. Text Encoder + Duration Predictor
     const phEmb = this.w["ph_emb.weight"].data, C_enc = cfg.enc_dim;
     const x = new Float32Array(C_enc * T_ph);
     for (let t = 0; t < T_ph; t++) {
       const pOff = ph[t] * C_enc;
       for (let c = 0; c < C_enc; c++) x[c * T_ph + t] = phEmb[pOff + c];
     }
-
     const h = this._convnextStack(x, C_enc, T_ph, "encoder", cfg.enc_layers);
-    let dh = this._layerNormTime(this._conv1d(h, C_enc, T_ph, "dur_pred.conv1"), C_enc, T_ph, "dur_pred.norm1");
-    for (let i = 0; i < dh.length; i++) { const v = dh[i]; dh[i] = 0.5 * v * (1 + Math.tanh(0.7978845608 * (v + 0.044715 * v * v * v))); }
-    dh = this._layerNormTime(this._conv1d(dh, C_enc, T_ph, "dur_pred.conv2"), C_enc, T_ph, "dur_pred.norm2");
-    for (let i = 0; i < dh.length; i++) { const v = dh[i]; dh[i] = 0.5 * v * (1 + Math.tanh(0.7978845608 * (v + 0.044715 * v * v * v))); }
-    const logDur = this._linearTime(dh, C_enc, T_ph, "dur_pred.proj", false);
 
+    let dh = this._layerNormTime(this._conv1d(h, C_enc, T_ph, "dur_pred.conv1").data, C_enc, T_ph, "dur_pred.norm1");
+    for (let i = 0; i < dh.length; i++) { const v = dh[i]; dh[i] = 0.5 * v * (1 + Math.tanh(0.7978845608 * (v + 0.044715 * v * v * v))); }
+    dh = this._layerNormTime(this._conv1d(dh, C_enc, T_ph, "dur_pred.conv2").data, C_enc, T_ph, "dur_pred.norm2");
+    for (let i = 0; i < dh.length; i++) { const v = dh[i]; dh[i] = 0.5 * v * (1 + Math.tanh(0.7978845608 * (v + 0.044715 * v * v * v))); }
+    const logDur = this._linearTime(dh, C_enc, T_ph, "dur_pred.proj", "none");
+
+    // 2. Length Regulator (0-ms exact alignment)
     const durs = new Int32Array(T_ph);
     let T_fr = 0;
     for (let i = 0; i < T_ph; i++) {
@@ -315,108 +433,71 @@ export class TinyZhTTS {
       cur += d;
     }
 
-    let fh = this._conv1d(frameIn, C_enc + 2, T_fr, "frame_in");
+    // 3. Frame Trunk + Dedicated PitchPredictor
+    let fh = this._conv1d(frameIn, C_enc + 2, T_fr, "frame_in").data;
     fh = this._convnextStack(fh, cfg.frame_dim, T_fr, "frame_trunk", cfg.frame_layers);
-    const f0uv = this._conv1d(fh, cfg.frame_dim, T_fr, "f0_head");
+    let phh = this._conv1d(fh, cfg.frame_dim, T_fr, "pitch_pred.in_proj").data;
+    phh = this._convnextStack(phh, cfg.pitch_dim, T_fr, "pitch_pred.blocks", cfg.pitch_layers);
+    const f0uv = this._conv1d(phh, cfg.pitch_dim, T_fr, "pitch_pred.out_proj").data;
 
-    // V3 Source-Filter Decoder: condition on (log_f0/6, uv) -> predict (H_harm_mag, H_harm_phase, H_noise_mag)
     const decCat = new Float32Array((cfg.frame_dim + 2) * T_fr);
     decCat.set(fh, 0);
-    const lf0Arr = new Float32Array(T_fr), uvArr = new Float32Array(T_fr);
+    const f0Arr = new Float32Array(T_fr), uvArr = new Float32Array(T_fr);
     for (let t = 0; t < T_fr; t++) {
       const lf0 = Math.min(6.5, Math.max(0, f0uv[t]));
       const uv = 1 / (1 + Math.exp(-f0uv[T_fr + t]));
-      lf0Arr[t] = lf0; uvArr[t] = uv;
+      f0Arr[t] = Math.min(650.0, Math.max(0.0, Math.exp(lf0) - 1.0));
+      uvArr[t] = uv;
       decCat[cfg.frame_dim * T_fr + t] = lf0 / 6.0;
       decCat[(cfg.frame_dim + 1) * T_fr + t] = uv;
     }
 
-    let dec = this._conv1d(decCat, cfg.frame_dim + 2, T_fr, "dec_in");
-    dec = this._convnextStack(dec, cfg.dec_dim, T_fr, "decoder", cfg.dec_layers);
-    dec = this._layerNormTime(dec, cfg.dec_dim, T_fr, "dec_norm");
-    const filt = this._linearTime(dec, cfg.dec_dim, T_fr, "filter_head", false);
-
-    // Physical 32-harmonic glottal excitation + Gaussian noise at 24 kHz
-    const nFft = cfg.n_fft, hop = cfg.hop_length, nBins = (nFft >> 1) + 1;
-    const T_wav = Math.max((T_fr - 1) * hop, hop);
-    const harmWav = new Float32Array(T_wav);
-    const noiseWav = new Float32Array(T_wav);
-    const H = cfg.n_harmonics || 32;
-    const tilt = cfg.glottal_tilt ?? 0.5;
-    const noiseScale = cfg.noise_scale ?? 0.1;
-    const boundedPhase = cfg.use_snake === true;
-    const invSqrtH = 1 / Math.sqrt(H);
-    const nyq = 0.46 * cfg.sr;
-    const phaseScale = 2 * Math.PI / cfg.sr;
-    const ampK = new Float32Array(H);
-    for (let k = 0; k < H; k++) ampK[k] = 1 / Math.pow(k + 1, tilt);
-
-    let phase = 0;
-    let seed = 123456789;
-    const randn = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      const u1 = Math.max(1e-7, seed / 4294967296);
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      const u2 = seed / 4294967296;
-      return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-    };
-
-    for (let n = 0; n < T_wav; n++) {
-      const pos = T_wav > 1 ? (n / (T_wav - 1)) * (T_fr - 1) : 0;
-      const i0 = Math.floor(pos), i1 = Math.min(T_fr - 1, i0 + 1), frac = pos - i0;
-      const lf0 = lf0Arr[i0] * (1 - frac) + lf0Arr[i1] * frac;
-      const uv = uvArr[i0] * (1 - frac) + uvArr[i1] * frac;
-      const f0Hz = Math.min(650, Math.max(0, Math.exp(lf0) - 1));
-      phase += phaseScale * f0Hz;
-      if (uv > 1e-4 && f0Hz > 20) {
-        let s = 0;
-        for (let k = 0; k < H; k++) {
-          if (f0Hz * (k + 1) < nyq) s += ampK[k] * Math.sin(phase * (k + 1));
-        }
-        harmWav[n] = s * uv * invSqrtH;
-      }
-      noiseWav[n] = randn() * noiseScale;
+    // 4. Pure Vocos Decoder (supports both vocos_v6 and vocos_v8_adaln FiLM conditioning)
+    let d = this._conv1d(decCat, cfg.frame_dim + 2, T_fr, "dec_in").data;
+    let T_dec = T_fr;
+    if ((cfg.hop_upsample || 1) > 1) {
+      d = linearUpsample1d(d, cfg.dec_dim, T_fr, cfg.hop_upsample);
+      T_dec = T_fr * cfg.hop_upsample;
     }
+    let cond = null, condDim = 0;
+    if (this.w["cond_enc.0.weight"]) {
+      const f02 = decCat.subarray(cfg.frame_dim * T_fr, (cfg.frame_dim + 2) * T_fr);
+      condDim = cfg.cond_dim || 16;
+      let c1 = this._linearTime(f02, 2, T_fr, "cond_enc.0", "none");
+      for (let i = 0; i < c1.length; i++) c1[i] = c1[i] / (1 + Math.exp(-c1[i])); // SiLU
+      let c2 = this._linearTime(c1, condDim, T_fr, "cond_enc.2", "none");
+      for (let i = 0; i < c2.length; i++) c2[i] = c2[i] / (1 + Math.exp(-c2[i])); // SiLU
+      cond = c2;
+    }
+    d = this._convnextStack(d, cfg.dec_dim, T_dec, "dec_blocks", cfg.dec_layers, cond, condDim);
+    d = this._layerNormTime(d, cfg.dec_dim, T_dec, "dec_norm");
+    const raw = this._linearTime(d, cfg.dec_dim, T_dec, "istft_head", "none");
 
-    // Center-padded STFT of harmWav & noiseWav -> filter -> 1-pass iSTFT
+    // Replicate-pad 1 frame at right -> T_stft = T_dec + 1
+    const T_stft = T_dec + 1;
+    const nFft = this.istftNfft, iHop = this.istftHop, nBins = this.istftBins;
     const pad = nFft >> 1;
-    const reflectGet = (arr, idx) => {
-      const L = arr.length;
-      if (idx < 0) return arr[Math.min(L - 1, -idx)];
-      if (idx >= L) return arr[Math.max(0, 2 * L - 2 - idx)];
-      return arr[idx];
-    };
+    const outLen = nFft + iHop * (T_stft - 1);
+    const y = new Float32Array(outLen);
+    const wSq = new Float32Array(outLen);
+    const reHalf = new Float32Array(nBins), imHalf = new Float32Array(nBins);
+    const bufRe = new Float32Array(nFft), bufIm = new Float32Array(nFft);
 
-    const outLen = nFft + hop * (T_fr - 1);
-    const y = new Float32Array(outLen), wSq = new Float32Array(outLen);
-    const hRe = new Float32Array(nFft), hIm = new Float32Array(nFft);
-    const nRe = new Float32Array(nFft), nIm = new Float32Array(nFft);
-    const oRe = new Float32Array(nFft), oIm = new Float32Array(nFft);
-
-    for (let t = 0; t < T_fr; t++) {
-      const baseOff = t * hop - pad;
+    for (let t = 0; t < T_stft; t++) {
+      const tSrc = t < T_dec ? t : T_dec - 1;
+      for (let b = 0; b < nBins; b++) {
+        const lm = Math.min(4.0, Math.max(-10.0, raw[b * T_dec + tSrc]));
+        const mag = Math.exp(lm);
+        const phVal = raw[(nBins + b) * T_dec + tSrc];
+        reHalf[b] = mag * Math.cos(phVal);
+        imHalf[b] = mag * Math.sin(phVal);
+      }
+      this._irfft(reHalf, imHalf, bufRe, bufIm);
+      const off = t * iHop;
       for (let k = 0; k < nFft; k++) {
         const w = this.hann[k];
-        hRe[k] = reflectGet(harmWav, baseOff + k) * w; hIm[k] = 0;
-        nRe[k] = reflectGet(noiseWav, baseOff + k) * w; nIm[k] = 0;
-      }
-      fftRadix2(hRe, hIm, false);
-      fftRadix2(nRe, nIm, false);
-
-      for (let b = 0; b < nBins; b++) {
-        const hm = Math.exp(Math.min(6, Math.max(-10, filt[b * T_fr + t])));
-        const rawHp = filt[(nBins + b) * T_fr + t];
-        const hp = boundedPhase ? Math.PI * Math.tanh(rawHp) : rawHp;
-        const nm = Math.exp(Math.min(6, Math.max(-10, filt[(2 * nBins + b) * T_fr + t])));
-        const hcRe = hm * Math.cos(hp), hcIm = hm * Math.sin(hp);
-        oRe[b] = (hcRe * hRe[b] - hcIm * hIm[b]) + nm * nRe[b];
-        oIm[b] = (hcRe * hIm[b] + hcIm * hRe[b]) + nm * nIm[b];
-      }
-      for (let b = 1; b < nBins - 1; b++) { oRe[nFft - b] = oRe[b]; oIm[nFft - b] = -oIm[b]; }
-      fftRadix2(oRe, oIm, true);
-      const off = t * hop;
-      for (let k = 0; k < nFft; k++) {
-        const w = this.hann[k]; y[off + k] += oRe[k] * w; wSq[off + k] += w * w;
+        y[off + k] += bufRe[k] * w;
+        wSq[off + k] += w * w;
       }
     }
 

@@ -1,4 +1,4 @@
-"""Zero-PyTorch standalone Chinese TTS inference using ONNX Runtime + NumPy Source-Filter iSTFT (v3)."""
+"""Zero-PyTorch standalone Chinese TTS inference using ONNX Runtime + NumPy iSTFT (v6 Pure Vocos)."""
 
 from __future__ import annotations
 
@@ -11,20 +11,6 @@ from typing import Tuple
 import numpy as np
 
 from .frontend import ChineseFrontend
-
-
-def numpy_stft(x: np.ndarray, n_fft: int = 1024, hop_length: int = 300, win_length: int = 1024) -> np.ndarray:
-    """Exact NumPy equivalent of torch.stft(..., center=True, window=hann_window)."""
-    pad = n_fft // 2
-    x_pad = np.pad(x, (pad, pad), mode="reflect")
-    win = (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(win_length, dtype=np.float64) / win_length)).astype(np.float32)
-    n_frames = 1 + (len(x_pad) - n_fft) // hop_length
-    frames = np.lib.stride_tricks.as_strided(
-        x_pad,
-        shape=(n_frames, n_fft),
-        strides=(hop_length * x_pad.strides[0], x_pad.strides[0]),
-    )
-    return np.fft.rfft(frames * win[None, :], n=n_fft, axis=1).T.astype(np.complex64)  # [n_bins, n_frames]
 
 
 def numpy_istft_complex(
@@ -54,53 +40,6 @@ def numpy_istft_complex(
     mask = win_sq > 1e-8
     y[mask] /= win_sq[mask]
     return np.clip(y, -1.0, 1.0)
-
-
-def numpy_source_filter_synth(
-    h_harm_mag: np.ndarray,
-    h_harm_phase: np.ndarray,
-    h_noise_mag: np.ndarray,
-    pred_log_f0: np.ndarray,
-    pred_uv: np.ndarray,
-    n_harmonics: int = 32,
-    sr: int = 24000,
-    n_fft: int = 1024,
-    hop_length: int = 300,
-    win_length: int = 1024,
-    glottal_tilt: float = 0.75,
-    noise_scale: float = 0.25,
-) -> np.ndarray:
-    """Zero-parameter physical glottal harmonic + noise excitation -> vocal-tract filter -> iSTFT."""
-    T_fr = pred_log_f0.shape[0]
-    T_wav = max((T_fr - 1) * hop_length, hop_length)
-
-    lf0 = np.clip(pred_log_f0, 0.0, 6.5)
-    uv = np.clip(pred_uv, 0.0, 1.0)
-    f0_hz = np.clip(np.exp(lf0) - 1.0, 0.0, 650.0)
-
-    x_old = np.linspace(0.0, 1.0, T_fr, dtype=np.float64)
-    x_new = np.linspace(0.0, 1.0, T_wav, dtype=np.float64)
-    f0_wav = np.interp(x_new, x_old, f0_hz).astype(np.float32)
-    uv_wav = np.interp(x_new, x_old, uv).astype(np.float32)
-
-    phase = np.cumsum((2.0 * math.pi / sr) * f0_wav, dtype=np.float64)
-    nyq = 0.46 * sr
-    harm_wav = np.zeros(T_wav, dtype=np.float32)
-    for k in range(1, n_harmonics + 1):
-        mask_k = (f0_wav * k < nyq).astype(np.float32)
-        amp_k = 1.0 / (float(k) ** glottal_tilt)
-        harm_wav += (amp_k * mask_k) * np.sin(phase * float(k)).astype(np.float32)
-
-    harm_wav *= uv_wav / math.sqrt(float(n_harmonics))
-    rng = np.random.default_rng(1234)
-    noise_wav = rng.standard_normal(T_wav).astype(np.float32) * noise_scale
-
-    s_harm = numpy_stft(harm_wav, n_fft, hop_length, win_length)[:, :T_fr]
-    s_noise = numpy_stft(noise_wav, n_fft, hop_length, win_length)[:, :T_fr]
-
-    h_harm = h_harm_mag * (np.cos(h_harm_phase) + 1j * np.sin(h_harm_phase))
-    s_out = h_harm * s_harm + h_noise_mag * s_noise
-    return numpy_istft_complex(s_out, n_fft=n_fft, hop_length=hop_length, win_length=win_length)
 
 
 def numpy_length_regulate(h: np.ndarray, durs: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -148,16 +87,17 @@ class TinyZhTTSOnnx:
         h, log_dur = self.enc.run(None, {"ph_ids": ph})
         dur = np.clip(np.rint((np.exp(log_dur) - 1.0) / max(speed, 0.25)), 1.0, 80.0)
         expanded, pos_feat = numpy_length_regulate(h, dur)
-        hm, hp, nm, lf0, uv = self.dec.run(None, {"expanded": expanded, "pos_feat": pos_feat})
-        wav = numpy_source_filter_synth(
-            hm[0], hp[0], nm[0], lf0[0], uv[0],
-            n_harmonics=self.cfg.get("n_harmonics", 32),
-            sr=self.cfg["sr"],
-            n_fft=self.cfg["n_fft"],
-            hop_length=self.cfg["hop_length"],
-            win_length=self.cfg["win_length"],
-            glottal_tilt=self.cfg.get("glottal_tilt", 0.5),
-            noise_scale=self.cfg.get("noise_scale", 0.1),
+
+        mag, phase, _, _ = self.dec.run(
+            None,
+            {"expanded": expanded, "pos_feat": pos_feat},
+        )
+        spec = mag[0] * (np.cos(phase[0]) + 1j * np.sin(phase[0]))
+        wav = numpy_istft_complex(
+            spec,
+            n_fft=int(self.cfg.get("istft_n_fft", 1024)),
+            hop_length=int(self.cfg.get("istft_hop", 300)),
+            win_length=int(self.cfg.get("istft_win", 1024)),
         )
         return wav, time.perf_counter() - t0
 

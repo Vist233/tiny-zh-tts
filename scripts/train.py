@@ -155,7 +155,7 @@ def main():
     model = TinyZhTTS(cfg).to(device)
     disc = CombinedDiscriminator().to(device)
     disc_params = sum(p.numel() for p in disc.parameters())
-    print(f"TinyZhTTS v4 params: G={model.count_parameters():,} | D={disc_params:,}", flush=True)
+    print(f"TinyZhTTS v5 (NSF-iSTFTNet) params: G={model.count_parameters():,} | D={disc_params:,}", flush=True)
 
     start_epoch = 1
     if args.resume and os.path.isfile(args.resume):
@@ -166,7 +166,7 @@ def main():
 
     mr_stft = MultiResolutionSTFTLoss().to(device)
     multi_mel_fn = MultiScaleMelLoss(sr=cfg.sr).to(device)
-    mel_loss_fn = MelSpectrogramLoss(sr=cfg.sr, n_fft=cfg.n_fft, hop_length=cfg.hop_length).to(device)
+    mel_loss_fn = MelSpectrogramLoss(sr=cfg.sr, n_fft=1024, hop_length=cfg.hop_length).to(device)
 
     opt_g = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.8, 0.99), weight_decay=1e-4)
     opt_d = torch.optim.AdamW(disc.parameters(), lr=min(args.lr * 0.35, 2.0e-4), betas=(0.8, 0.99), weight_decay=1e-4)
@@ -217,6 +217,14 @@ def main():
 
             uv_mask = uv_s > 0.5
             loss_f0 = F.l1_loss(out["pred_log_f0"][uv_mask], f0_s[uv_mask]) if uv_mask.any() else pred_wav.new_tensor(0.0)
+            # First-order temporal delta-F0 loss preserves Mandarin tone contours & pitch dynamic range
+            uv_pair = uv_mask[:, 1:] & uv_mask[:, :-1]
+            if uv_pair.any():
+                d_pred = out["pred_log_f0"][:, 1:] - out["pred_log_f0"][:, :-1]
+                d_gt = f0_s[:, 1:] - f0_s[:, :-1]
+                loss_df0 = F.l1_loss(d_pred[uv_pair], d_gt[uv_pair])
+            else:
+                loss_df0 = pred_wav.new_tensor(0.0)
             loss_uv = F.binary_cross_entropy_with_logits(out["pred_uv_logits"], uv_s)
             loss_mel = multi_mel_fn(pred_wav, wav_s)
             loss_stft = mr_stft(pred_wav, wav_s)
@@ -238,7 +246,7 @@ def main():
             opt_g.zero_grad(set_to_none=True)
             mel_w = 25.0 if use_gan else 30.0
             stft_w = 1.5 if use_gan else 2.0
-            loss_g_total = mel_w * loss_mel + stft_w * loss_stft + 2.0 * loss_dur + 3.0 * loss_f0 + 1.0 * loss_uv
+            loss_g_total = mel_w * loss_mel + stft_w * loss_stft + 2.0 * loss_dur + 3.0 * loss_f0 + 2.5 * loss_df0 + 1.0 * loss_uv
             loss_gan_val = 0.0
             if use_gan:
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
@@ -278,7 +286,7 @@ def main():
                 wav = batch["wav"].to(device)
                 fr_m = batch["fr_mask"].to(device)
 
-                out = model(ph_ids, durations=durations, max_frames=log_f0.shape[1])
+                out = model(ph_ids, durations=durations, max_len=log_f0.shape[1])
                 val_len = min(out["wav"].shape[1], wav.shape[1])
                 wav_m = F.interpolate(fr_m.float().unsqueeze(1), size=val_len, mode="nearest").squeeze(1)
                 val_mel += float(mel_loss_fn(out["wav"][:, :val_len] * wav_m, wav[:, :val_len] * wav_m).item())

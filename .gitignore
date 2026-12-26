@@ -10,3 +10,5 @@ data/
 tmp/
 out.wav
 WORKLOG.md
+eval/golden12/
+eval/ab_manifest.json
