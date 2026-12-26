@@ -39,11 +39,12 @@
     a:hover { border-bottom-color: var(--ink); }
 
     .wrap {
-      max-width: 680px;
+      max-width: 760px;
       margin: 0 auto;
-      padding: 44px 20px 64px;
+      padding: 44px 20px 72px;
     }
 
+    /* 1. Intro */
     header {
       display: flex;
       justify-content: space-between;
@@ -57,7 +58,7 @@
       gap: 10px;
     }
     h1 {
-      font-size: 28px;
+      font-size: 30px;
       font-weight: 600;
       letter-spacing: -0.025em;
       margin: 0;
@@ -67,19 +68,32 @@
       font-size: 12px;
       color: var(--muted);
     }
-    .gh {
+    .links {
+      display: flex;
+      gap: 16px;
       font-size: 14px;
       color: var(--muted);
-      border-bottom-color: transparent;
     }
-    .gh:hover { color: var(--ink); }
+    .links a { border-bottom-color: transparent; }
+    .links a:hover { color: var(--ink); border-bottom-color: var(--line-strong); }
 
     .lead {
-      margin: 0 0 24px;
+      margin: 0 0 28px;
       font-size: 15px;
       color: var(--muted);
+      max-width: 640px;
     }
 
+    section { margin-bottom: 44px; }
+    h2 {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+
+    /* 2. Demo */
     textarea {
       width: 100%;
       min-height: 112px;
@@ -158,7 +172,7 @@
     }
 
     .result {
-      margin-top: 18px;
+      margin-top: 16px;
       padding: 14px 16px;
       background: var(--surface);
       border: 1px solid var(--line);
@@ -185,9 +199,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      margin-top: 28px;
-      padding-top: 20px;
-      border-top: 1px solid var(--line);
+      margin-top: 18px;
       flex-wrap: wrap;
       font-size: 13px;
       color: var(--muted);
@@ -205,13 +217,55 @@
     .ab-btn:hover { background: var(--surface); border-color: var(--line-strong); }
     .ab-btn.playing { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
+    /* 3. Specs comparison */
+    .table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      min-width: 580px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    th {
+      font-weight: 500;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    td.num, th.num {
+      text-align: right;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+    tr.self td {
+      font-weight: 600;
+      background: var(--surface);
+    }
+    .table-note {
+      margin: 10px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
     footer {
-      margin-top: 28px;
       padding-top: 16px;
       border-top: 1px solid var(--line);
       font: 12px/1.7 var(--mono);
       color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
     }
+    footer a { border-bottom-color: transparent; }
+    footer a:hover { color: var(--ink); border-bottom-color: var(--line-strong); }
 
     @media (max-width: 560px) {
       .wrap { padding-top: 28px; }
@@ -221,46 +275,125 @@
 </head>
 <body>
   <main class="wrap">
+    <!-- 1. 介绍 -->
     <header>
       <div class="title">
         <h1>TinyZhTTS</h1>
         <span class="ver">v0.2.0</span>
       </div>
-      <a class="gh" href="https://github.com/Vist233/tiny-zh-tts" target="_blank" rel="noopener">GitHub</a>
-    </header>
-    <p class="lead">856 KB 开源中文语音合成 · 纯浏览器本地推理，零服务器、零外部依赖。</p>
-
-    <textarea id="txt" aria-label="输入中文文本">你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。</textarea>
-
-    <div class="presets">
-      <button class="chip" data-text="你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。">默认</button>
-      <button class="chip" data-text="今天北京天气晴朗，最高气温十八度，适合出门散步。">天气</button>
-      <button class="chip" data-text="银行行长认为这个行业的发展前景非常乐观，重中之重是稳健经营。">多音字</button>
-      <button class="chip" data-text="二零二六年十二月二十六日，系统已完成全部离线回归测试，延迟低于五十毫秒。">数字播报</button>
-    </div>
-
-    <div class="bar">
-      <button id="btn" class="btn" disabled>加载模型…</button>
-      <label class="speed">语速 <input id="spd" type="range" min="0.7" max="1.4" step="0.05" value="1.0" /><span id="spdv">1.00×</span></label>
-      <span id="status" class="status">正在加载 856 KB 权重…</span>
-    </div>
-
-    <div id="result" class="result" hidden>
-      <audio id="player" controls></audio>
-      <div class="result-foot">
-        <span id="meta"></span>
-        <a id="dl" download="tiny_zh_tts.wav">下载 WAV</a>
+      <div class="links">
+        <a href="https://github.com/Vist233/tiny-zh-tts/releases/tag/v0.2.0" target="_blank" rel="noopener">Release</a>
+        <a href="https://github.com/Vist233/tiny-zh-tts" target="_blank" rel="noopener">GitHub</a>
       </div>
-    </div>
+    </header>
+    <p class="lead">不到 1 MB 的开源中文语音合成模型（829K 参数、24 kHz）。纯浏览器本地推理，零服务器、零外部运行库，单核 CPU 377× 实时、纯 JS 13× 实时。</p>
 
-    <div class="compare">
-      <span>留出集试听对比：</span>
-      <button class="ab-btn" data-src="./samples/teacher_000.wav">▶ 原版 Kokoro (325 MB)</button>
-      <button class="ab-btn" data-src="./samples/int8_000.wav">▶ TinyZhTTS (856 KB)</button>
-    </div>
+    <!-- 2. 试用与加载 -->
+    <section aria-label="在线试用">
+      <h2>在线试用（纯浏览器离线推理）</h2>
+      <textarea id="txt" aria-label="输入中文文本">你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。</textarea>
+
+      <div class="presets">
+        <button class="chip" data-text="你好，这是一个不到一兆字节的开源中文语音合成模型，完全运行在你的浏览器里，不需要服务器，也不需要显卡。">默认</button>
+        <button class="chip" data-text="今天北京天气晴朗，最高气温十八度，适合出门散步。">天气</button>
+        <button class="chip" data-text="银行行长认为这个行业的发展前景非常乐观，重中之重是稳健经营。">多音字</button>
+        <button class="chip" data-text="二零二六年十二月二十六日，系统已完成全部离线回归测试，延迟低于五十毫秒。">数字播报</button>
+      </div>
+
+      <div class="bar">
+        <button id="btn" class="btn" disabled>加载模型…</button>
+        <label class="speed">语速 <input id="spd" type="range" min="0.7" max="1.4" step="0.05" value="1.0" /><span id="spdv">1.00×</span></label>
+        <span id="status" class="status">正在加载 856 KB 权重…</span>
+      </div>
+
+      <div id="result" class="result" hidden>
+        <audio id="player" controls></audio>
+        <div class="result-foot">
+          <span id="meta"></span>
+          <a id="dl" download="tiny_zh_tts.wav">下载 WAV</a>
+        </div>
+      </div>
+
+      <div class="compare">
+        <span>同句试听对比：</span>
+        <button class="ab-btn" data-src="./samples/teacher_000.wav">▶ Kokoro-82M (325 MB)</button>
+        <button class="ab-btn" data-src="./samples/int8_000.wav">▶ TinyZhTTS (856 KB)</button>
+      </div>
+    </section>
+
+    <!-- 3. 核心参数对比 -->
+    <section aria-label="参数对比">
+      <h2>开源中文 TTS 核心参数对比</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>模型</th>
+              <th class="num">参数量</th>
+              <th class="num">权重体积</th>
+              <th class="num">采样率</th>
+              <th>浏览器离线运行</th>
+              <th>协议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="self">
+              <td>TinyZhTTS v0.2.0</td>
+              <td class="num">0.83M</td>
+              <td class="num">0.86 MB</td>
+              <td class="num">24 kHz</td>
+              <td>纯 JS 零依赖（13× 实时）</td>
+              <td>Apache-2.0</td>
+            </tr>
+            <tr>
+              <td>Piper (zh_CN-huayan)</td>
+              <td class="num">~15M</td>
+              <td class="num">~63 MB</td>
+              <td class="num">22.05 kHz</td>
+              <td>需 onnxruntime-web + WASM</td>
+              <td>MIT</td>
+            </tr>
+            <tr>
+              <td>Kokoro-82M-v1.1-zh</td>
+              <td class="num">82M</td>
+              <td class="num">325 MB</td>
+              <td class="num">24 kHz</td>
+              <td>需 onnxruntime-web + 外部前端</td>
+              <td>Apache-2.0</td>
+            </tr>
+            <tr>
+              <td>MeloTTS-ZH</td>
+              <td class="num">~52M (+BERT)</td>
+              <td class="num">~740 MB</td>
+              <td class="num">44.1 kHz</td>
+              <td>服务端 / 端侧原生</td>
+              <td>MIT</td>
+            </tr>
+            <tr>
+              <td>F5-TTS</td>
+              <td class="num">336M</td>
+              <td class="num">~1.35 GB</td>
+              <td class="num">24 kHz</td>
+              <td>需 GPU 服务端</td>
+              <td>CC BY-NC 4.0</td>
+            </tr>
+            <tr>
+              <td>CosyVoice2-0.5B</td>
+              <td class="num">500M</td>
+              <td class="num">~2 GB+</td>
+              <td class="num">24 kHz</td>
+              <td>需 GPU 服务端</td>
+              <td>Apache-2.0</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">以上对比均为各项目官方公开规格；TinyZhTTS 权重含 856 KB 模型（Brotli 774 KB）+ 24 KB 压缩中文词典，ONNX INT8 单核 CPU 实测 377× 实时。</p>
+    </section>
 
     <footer>
-      856 KB (.tzts, br 774 KB) · 24 KB 词典 · 829K 参数 · 日常句 CER 0.23% (Eval-100 4.16%) · CPU 377× / 浏览器 13× 实时 · Apache-2.0
+      <span>TinyZhTTS v0.2.0 · Apache-2.0 · Distilled from Kokoro-82M-v1.1-zh</span>
+      <a href="https://github.com/Vist233/tiny-zh-tts" target="_blank" rel="noopener">github.com/Vist233/tiny-zh-tts</a>
     </footer>
   </main>
 
@@ -286,7 +419,6 @@
       });
     });
 
-    // Inline A/B sample playback without empty audio bars
     let abAudio = null;
     let abActive = null;
     function stopAb() {
