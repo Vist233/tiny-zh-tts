@@ -5,14 +5,14 @@
 A **< 1 MiB** open-source neural Mandarin Chinese text-to-speech model (`828,749` parameters), distilled from 15,000 utterances of Apache-2.0 [`hexgrad/Kokoro-82M-v1.1-zh`](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) (`zf_001`):
 
 - **0-ms exact duration alignment** (`hop_length=300` @ 24 kHz → `1 Kokoro pred_dur unit = exactly 2 frames`)
-- **v10b AdaLN Pure Vocos Vocoder (Zero Synthetic Sine/Noise Comb)**: Removes the rigid hand-coded harmonic/noise sources used in v3–v5 (which leaked metallic buzz under a sub-1 MB decoder budget), returning to pure `ConvNeXt GELU → direct complex iSTFT(1024, 300)` modulated at every layer via **AdaLN / FiLM** from a dedicated 2-layer `PitchPredictor` (`F0 + ΔF0` loss)
+- **v0.2.0 AdaLN Pure Vocos Vocoder (Zero Synthetic Sine/Noise Comb)**: Removes the rigid hand-coded harmonic/noise sources from v0.1.0 (which leaked metallic buzz under a sub-1 MB decoder budget), returning to pure `ConvNeXt GELU → direct complex iSTFT(1024, 300)` modulated at every layer via **AdaLN / FiLM** from a dedicated 2-layer `PitchPredictor` (`F0 + ΔF0` loss)
 - **Balanced Complex MS-STFTD + 5-Period MPD + Low-LR EMA (`0.9995`) Polish**: Eliminates late-stage GAN jitter, matching Teacher spectral flatness (`0.0425` vs `0.0409`)
 
 Runs 100% offline in Python (zero PyTorch, **`377.3×` real-time** on 1 CPU thread) or directly in a browser tab with **zero external JS/WASM libraries** (no `onnxruntime-web`, no server, **`13.1×` real-time** in pure JS). Live demo: [tts.zhangyvjing.com](https://tts.zhangyvjing.com/).
 
 ## Measured Benchmarks (24 kHz)
 
-| Metric | Teacher (`Kokoro-82M-v1.1-zh`) | **TinyZhTTS v10b INT8 (ONNX)** | **TinyZhTTS v10b (`.tzts` Browser)** |
+| Metric | Teacher (`Kokoro-82M-v1.1-zh`) | **TinyZhTTS v0.2.0 INT8 (ONNX)** | **TinyZhTTS v0.2.0 (`.tzts` Browser)** |
 |---|---:|---:|---:|
 | **Parameters** | 82,000,000 | **828,749** (99× fewer) | **828,749** |
 | **Raw Model Size** | 325 MB | **1,004.5 KB (0.981 MiB)** | **855.6 KB (0.836 MiB)** |
@@ -28,7 +28,7 @@ Runs 100% offline in Python (zero PyTorch, **`377.3×` real-time** on 1 CPU thre
 
 - **A/B Listening Samples** (24 kHz WAVs in `samples/`):
   - Teacher reference: `samples/teacher_000.wav`
-  - TinyZhTTS v10b INT8 (`< 1 MiB`): `samples/int8_000.wav`, `int8_001.wav`, `int8_002.wav`, `int8_003.wav`, `int8_004.wav`, `int8_006.wav`, `int8_007.wav`
+  - TinyZhTTS v0.2.0 INT8 (`< 1 MiB`): `samples/int8_000.wav`, `int8_001.wav`, `int8_002.wav`, `int8_003.wav`, `int8_004.wav`, `int8_006.wav`, `int8_007.wav`
 - **Frozen Stratified Benchmark**: [`eval/eval_100.json`](eval/eval_100.json) and [`eval/v10b_eval100.json`](eval/v10b_eval100.json).
 
 ## Quick Start
@@ -56,10 +56,8 @@ print(f"Synthesized {len(wav)/24000:.2f}s in {dt*1000:.1f}ms ({(len(wav)/24000)/
 ```
 
 ## Changelog
-- **v10b (current)**: Pure Vocos + per-layer AdaLN/FiLM pitch conditioning + 35-epoch low-LR EMA (`0.9995`) polish on 15k utterances; eliminates the metallic/kazoo buzz of v3–v5, reaches **`4.16%`** on stratified `Eval-100` (`0.23%` baseline, `7.16%` sibilants, `4.22%` tones), **`377.3×` RT** on 1 CPU thread, **`13.1×` RT** in pure JS, and **`855.6 KB`** `.tzts`.
-- **v6–v8**: Removed synthetic sine/noise comb to return to Pure Vocos, added per-layer AdaLN and EMA (`0.999`).
-- **v3–v5**: Tested hand-coded harmonic/noise sources and ultra-short-window NSF; abandoned due to metallic buzz under sub-1 MB decoder capacity.
-- **v1–v2**: Established `hop=300` 0-ms exact alignment (v2 `7.91%` CER / v1 `25.16%`).
+- **v0.2.0 (current)**: Pure Vocos + per-layer AdaLN/FiLM pitch conditioning + 35-epoch low-LR EMA (`0.9995`) polish on 15k utterances, plus exact Zhuyin/tone/sandhi JS frontend; eliminates the metallic buzz and 2× speech-rate bug, reaches **`4.16%`** on stratified `Eval-100` (`0.23%` baseline, `7.16%` sibilants, `4.22%` tones), **`377.3×` RT** on 1 CPU thread, **`13.1×` RT** in pure JS, and **`855.6 KB`** `.tzts`.
+- **v0.1.0**: Initial public release establishing `< 1 MiB` weights, `hop=300` 0-ms alignment, and zero-dependency offline browser inference.
 
 ## License
 Apache-2.0 (distilled from Apache-2.0 `hexgrad/Kokoro-82M-v1.1-zh`).
