@@ -14,58 +14,57 @@ function float16ToFloat32(h) {
   return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
 }
 
-const INITIALS = new Set([
-  "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
-  "j", "q", "x", "zh", "ch", "sh", "r", "z", "c", "s",
-]);
+const DIGITS_ZH = "零一二三四五六七八九";
 
-const INITIAL_IPA = {
-  b: "p", p: "pʰ", m: "m", f: "f", d: "t", t: "tʰ", n: "n", l: "l",
-  g: "k", k: "kʰ", h: "x", j: "tɕ", q: "tɕʰ", x: "ɕ",
-  zh: "ʈʂ", ch: "ʈʂʰ", sh: "ʂ", r: "ɻ", z: "ts", c: "tsʰ", s: "s",
-};
-
-const FINAL_IPA = {
-  a: "a", o: "o", e: "ɤ", i: "i", u: "u", v: "y", er: "ɚ",
-  ai: "ai", ei: "ei", ao: "au", ou: "ou", an: "an", en: "ən", ang: "aŋ", eng: "əŋ", ong: "uŋ",
-  ia: "ia", ie: "iɛ", iao: "iau", iu: "iou", iou: "iou", ian: "iɛn", in: "in", iang: "iaŋ", ing: "iŋ", iong: "yŋ",
-  ua: "ua", uo: "uo", uai: "uai", ui: "uei", uei: "uei", uan: "uan", un: "uən", uen: "uən", uang: "uaŋ", ueng: "uəŋ",
-  ve: "yɛ", ue: "yɛ", van: "yɛn", vn: "yn",
-};
-
-const TONE_MARKS = { 1: "˥", 2: "˧˥", 3: "˨˩˦", 4: "˥˩", 5: "" };
 const PUNCT_MAP = {
-  "，": ",", "。": ".", "！": "!", "？": "?", "；": ";", "：": ":", "、": ",",
-  "（": "(", "）": ")", "「": '"', "」": '"', "“": '"', "”": '"', "—": "—", "…": "…",
+  "，": ", ", ",": ", ", "、": ", ", "；": "; ", ";": "; ", "：": ": ", ":": ": ",
+  "。": ". ", ".": ". ", "…": ". ", "\n": ". ",
+  "？": "? ", "?": "? ",
+  "！": "! ", "!": "! ",
+  " ": " ", "\t": " ", "—": ", ", "-": " ",
 };
 
-function pinyinToIpa(py) {
-  let s = py.trim().toLowerCase().replace("ü", "v").replace("u:", "v");
-  let tone = 5;
-  if (s.length && /[1-5]/.test(s[s.length - 1])) {
-    tone = parseInt(s[s.length - 1], 10);
-    s = s.slice(0, -1);
+function intToZh(n) {
+  if (n === 0) return "零";
+  if (n < 0) return "负" + intToZh(-n);
+  if (n >= 100000000) return String(n).split("").map((c) => DIGITS_ZH[Number(c)]).join("");
+  const units = [[10000, "万"], [1000, "千"], [100, "百"], [10, "十"], [1, ""]];
+  const out = [];
+  let rem = n;
+  let needZero = false;
+  for (const [val, u] of units) {
+    const q = Math.floor(rem / val);
+    rem = rem % val;
+    if (q > 0) {
+      if (needZero) {
+        out.push("零");
+        needZero = false;
+      }
+      if (val === 10000 && q >= 10) out.push(intToZh(q) + u);
+      else if (val === 10 && q === 1 && out.length === 0) out.push("十");
+      else out.push(DIGITS_ZH[q] + u);
+    } else if (out.length > 0) {
+      needZero = true;
+    }
   }
-  let init = "", fin = s;
-  if (s.startsWith("y")) {
-    const rest = s.slice(1);
-    if (["u", "ue", "uan", "un"].includes(rest)) fin = "v" + rest.slice(1);
-    else if (rest.startsWith("i")) fin = rest;
-    else fin = "i" + rest;
-  } else if (s.startsWith("w")) {
-    const rest = s.slice(1);
-    fin = rest.startsWith("u") ? rest : "u" + rest;
-  } else if (s.length >= 2 && INITIALS.has(s.slice(0, 2))) {
-    init = s.slice(0, 2); fin = s.slice(2);
-  } else if (s.length >= 1 && INITIALS.has(s[0])) {
-    init = s[0]; fin = s.slice(1);
-  }
-  if (["j", "q", "x"].includes(init) && fin.startsWith("u")) fin = "v" + fin.slice(1);
-  let finIpa;
-  if (fin === "i" && ["zh", "ch", "sh", "r"].includes(init)) finIpa = "ɻ̩";
-  else if (fin === "i" && ["z", "c", "s"].includes(init)) finIpa = "ɹ̩";
-  else finIpa = FINAL_IPA[fin] || fin;
-  return (INITIAL_IPA[init] || "") + finIpa + (TONE_MARKS[tone] || "");
+  return out.join("");
+}
+
+function normalizeNumbers(text) {
+  text = text.replace(/(\d+(?:\.\d+)?)%/g, (_, m1) => "百分之" + normalizeNumbers(m1));
+  text = text.replace(/(\d+)\.(\d+)/g, (_, a, b) =>
+    intToZh(parseInt(a, 10)) + "点" + b.split("").map((c) => DIGITS_ZH[Number(c)]).join("")
+  );
+  text = text.replace(/(\d{4})年/g, (_, y) =>
+    y.split("").map((c) => DIGITS_ZH[Number(c)]).join("") + "年"
+  );
+  text = text.replace(/\d+/g, (s) => {
+    if (s.length > 6 || (s.length > 1 && s.startsWith("0"))) {
+      return s.split("").map((c) => DIGITS_ZH[Number(c)]).join("");
+    }
+    return intToZh(parseInt(s, 10));
+  });
+  return text.replaceAll("MB", "兆").replaceAll("KB", "千字节").replaceAll("AI", "人工智能");
 }
 
 function linearUpsample1d(x, C, T, factor) {
@@ -188,33 +187,63 @@ export class TinyZhTTS {
     return new TinyZhTTS(meta.config, weights, lexData);
   }
 
-  textToIds(text) {
-    const tokens = [];
+  textToPhonemes(text) {
+    text = normalizeNumbers(text);
     const n = text.length;
+    const syllables = [];
     let i = 0;
     while (i < n) {
       let matched = false;
-      for (const L of [4, 3, 2]) {
-        if (i + L <= n) {
-          const sub = text.slice(i, i + L);
-          if (this.words[sub]) {
-            for (const py of this.words[sub]) tokens.push(pinyinToIpa(py));
-            i += L; matched = true; break;
+      for (const wl of [4, 3, 2]) {
+        if (i + wl <= n) {
+          const sub = text.slice(i, i + wl);
+          if (this.words[sub] !== undefined) {
+            syllables.push([sub, this.words[sub]]);
+            i += wl;
+            matched = true;
+            break;
           }
         }
       }
       if (matched) continue;
       const ch = text[i];
-      if (this.chars[ch]) tokens.push(pinyinToIpa(this.chars[ch]));
-      else if (PUNCT_MAP[ch]) tokens.push(PUNCT_MAP[ch]);
-      else if (this.vocab[ch] !== undefined) tokens.push(ch);
+      if (PUNCT_MAP[ch] !== undefined) syllables.push([ch, null]);
+      else if (this.chars[ch] !== undefined) syllables.push([ch, this.chars[ch]]);
       i += 1;
     }
-    const ids = [0];
-    for (const tok of tokens) {
-      for (const c of tok) {
-        if (this.vocab[c] !== undefined) ids.push(this.vocab[c]);
+
+    // Mandarin tone sandhi on single-char entries (3+3 -> 2+3, 不+4 -> 2, 一+4 -> 2 / 一+123 -> 4)
+    for (let idx = 0; idx < syllables.length - 1; idx++) {
+      const [ch, ps] = syllables[idx];
+      const [, nps] = syllables[idx + 1];
+      if (ps === null || nps === null || ch.length !== 1) continue;
+      if (!ps.length || !/[0-9]/.test(ps[ps.length - 1])) continue;
+      const mNext = nps.match(/[1-5]/);
+      if (!mNext) continue;
+      const t1 = parseInt(ps[ps.length - 1], 10);
+      const t2 = parseInt(mNext[0], 10);
+      if (ch === "不" && t2 === 4) {
+        syllables[idx] = [ch, ps.slice(0, -1) + "2"];
+      } else if (ch === "一" && t1 === 1) {
+        if (t2 === 4) syllables[idx] = [ch, ps.slice(0, -1) + "2"];
+        else if (t2 === 1 || t2 === 2 || t2 === 3) syllables[idx] = [ch, ps.slice(0, -1) + "4"];
+      } else if (t1 === 3 && t2 === 3) {
+        syllables[idx] = [ch, ps.slice(0, -1) + "2"];
       }
+    }
+
+    const out = [];
+    for (const [ch, ps] of syllables) {
+      out.push(ps === null ? PUNCT_MAP[ch] : ps);
+    }
+    return out.join("").trim();
+  }
+
+  textToIds(text) {
+    const ps = this.textToPhonemes(text);
+    const ids = [0];
+    for (const ch of ps) {
+      if (this.vocab[ch] !== undefined) ids.push(this.vocab[ch]);
     }
     ids.push(0);
     return ids;
